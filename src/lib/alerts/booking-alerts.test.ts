@@ -385,6 +385,12 @@ describe("OTA calendar blocks (Airbnb 'Not available')", () => {
     expect(t.db.rows.get(blocks.find((r) => r.external_ref === "a-blk3")!.id)!.booking_status).toBe("cancelled");
     expect(t.sent).toHaveLength(1);
     expect(whatsapps).toHaveLength(1);
+
+    // The guest cancels and the window moves on: the reservation's cancellation alerts as before, the block's doesn't.
+    await run(airbnbFeed(WINDOW_END));
+    expect(t.sent).toHaveLength(2);
+    expect(t.sent[1].subject).toMatch(/^Cancelled.*Airbnb · Reserved/);
+    expect(whatsapps).toHaveLength(2);
   });
 
   it("a block row already in the table (synced before this fix) is silenced, not alerted", async () => {
