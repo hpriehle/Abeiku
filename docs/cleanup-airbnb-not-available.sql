@@ -6,6 +6,9 @@
 -- and cancels the previous one; this removes the cancelled leftovers.
 -- Kept on purpose: live (confirmed) blocks, and nearer host-closed dates (check_in less than
 -- 300 days after the row was created). They still keep those dates unbookable on aracuya.com.
+-- Narrower than the task brief's filter (source/guest_name/total_price only) on purpose, decided by
+-- Maddie 2026-12-16: the brief's filter would also delete live host-closed dates, which the next
+-- sync re-adds anyway, and in between those dates would be bookable on aracuya.com.
 
 -- 1. Count first.
 SELECT count(*)
