@@ -94,8 +94,10 @@ export function EmbeddedSignup() {
     setError("");
     sessionInfoRef.current = null;
 
+    // The SDK throws on an async callback ("Expression is of type asyncfunction,
+    // not function") before opening the popup, so wrap the async work.
     window.FB.login(
-      async (response) => {
+      (response) => void (async () => {
         const code = response.authResponse?.code;
         if (!code) {
           setConnecting(false);
@@ -143,7 +145,7 @@ export function EmbeddedSignup() {
           );
           setConnecting(false);
         }
-      },
+      })(),
       {
         config_id: configId,
         response_type: "code",
