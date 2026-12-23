@@ -105,7 +105,8 @@ Hotels' own access tokens and phone number IDs are stored per hotel in the datab
 
 ### 8. Connect Aracuya's number +233 59 795 7528 (coexistence)
 - [ ] Aracuya phone: WhatsApp Business app ≥ 2.24.17, number active, app open
-- [ ] Admin → Settings → WhatsApp → Connect WhatsApp → "Connect your existing WhatsApp Business app"
+- [ ] Admin → Settings → WhatsApp → leave "This is a new number" **off** → Connect WhatsApp →
+      "Connect your existing WhatsApp Business app" (the flow with the QR code step)
 - [ ] Enter the code shown in the popup in the app (Settings → Account → Business Platform),
       accept chat-history sharing
 - [ ] Abeiku starts the contacts + history sync automatically. Meta requires that within 24h,
@@ -132,6 +133,31 @@ In development mode, the app can use Meta's **test number** (WhatsApp → API se
 to message up to 5 verified recipients, with the pre-approved `hello_world` template.
 Paste its temporary token, phone number ID and WABA ID into Settings → WhatsApp →
 manual credentials to try the dashboard end to end. The token expires in 24h.
+
+## Connect guard (2026-12-23)
+
+Registering a number for Cloud API (`POST /<phone_number_id>/register`) can log a phone out of
+the WhatsApp Business app. On 2026-12-18 the signup for +233 59 795 7528 finished without the QR
+step, and the save then failed on a missing column, losing the token. The callback
+(`src/lib/whatsapp/connect.ts`) now works like this:
+
+1. **Before** the one-time code is exchanged, it reads the `hotels` columns the save needs. If
+   they are missing it stops; nothing has happened at Meta yet. Run `docs/go-live-whatsapp.sql`.
+2. After the exchange it asks Graph (`GET /<waba_id>/phone_numbers?fields=id,display_phone_number,is_on_biz_app,platform_type`)
+   and does not rely on what the browser sent.
+3. It connects as **coexistence** (no `/register`) only when the signup finished with the
+   Business app event `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` (or `is_on_biz_app: true`).
+   That event carries only `waba_id`, so the phone number is taken from the Graph lookup.
+4. It calls `/register` only when the user ticked "This is a new number, not used in any
+   WhatsApp app" (off by default, with a warning) **and** Graph does not report the number on
+   the app **and** the signup was not the Business app flow.
+5. Everything else stops before subscribing, registering or saving, with a message that nothing
+   was changed on the phone and to redo the signup with the existing Business app number (QR
+   step): the Graph lookup failed, the number is not in the lookup, Graph says the number is on
+   the app but the signup had no QR step, or the flag is missing/false and "new number" is off.
+6. The save is retried once. If it still fails the page says so. The contacts + history sync
+   starts only after the save, because each can be started once. The token is never logged or
+   returned.
 
 ## Behaviour notes
 

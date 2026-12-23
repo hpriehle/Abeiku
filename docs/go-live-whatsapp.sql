@@ -10,6 +10,8 @@
 ALTER TABLE hotels
   ADD COLUMN IF NOT EXISTS whatsapp_is_on_biz_app BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS whatsapp_business_id TEXT,
+  -- Display number for wa.me links; the connect save needs it (missing on 2026-12-18, the save failed)
+  ADD COLUMN IF NOT EXISTS whatsapp_display_phone TEXT,
   -- Two-step verification PIN set when Abeiku registers a new (non-coexistence) number
   ADD COLUMN IF NOT EXISTS whatsapp_registration_pin TEXT;
 
