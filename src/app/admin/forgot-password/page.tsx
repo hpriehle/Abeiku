@@ -61,6 +61,8 @@ export default function ForgotPasswordPage() {
                 className="admin-input px-4 py-3 text-gray-900 bg-white"
               />
 
+              <p className="admin-hint">Sign in with a username instead? Ask the hotel owner for a new link.</p>
+
               {error && <p className="text-red-600 text-sm mt-2" role="alert">{error}</p>}
 
               <button type="submit" disabled={loading} className="admin-btn-primary w-full mt-4 py-3">
