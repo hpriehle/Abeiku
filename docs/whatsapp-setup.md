@@ -111,6 +111,9 @@ Hotels' own access tokens and phone number IDs are stored per hotel in the datab
       accept chat-history sharing
 - [ ] Abeiku starts the contacts + history sync automatically. Meta requires that within 24h,
       or the number must be offboarded and re-onboarded.
+      Aracuya (2026-12-23): Meta refuses the contacts + history sync, because the 24h window
+      since the 12-18 onboarding has passed. Old chats stay in the Business app only; new
+      messages arrive normally.
 - [ ] Check: `GET /<phone_number_id>?fields=is_on_biz_app,platform_type` → `true`, `CLOUD_API`
 
 ### 9. Templates
@@ -178,6 +181,16 @@ step, and the save then failed on a missing column, losing the token. The callba
   sender (`WHATSAPP_ALERT_SENDER_HOTEL_ID`, src/lib/alerts/alert-sender.ts). It is sent after the email
   succeeds; a WhatsApp failure is logged and not retried, so the manager never gets it twice.
   It never goes to a guest. The arrivals digest stays email only.
+- **Alert fallback (2026-12-23)**: if Meta refuses the alert from the hotel's own number with a
+  4xx answer (template missing, not approved or paused, payment problem, bad token), it is sent
+  once from the platform sender, when `WHATSAPP_ALERT_SENDER_HOTEL_ID` is set, connected and a
+  different hotel; one log line says why (hotel name and Meta's codes only). A timeout, network
+  error or 5xx is not retried, because the message may already be on its way. If both fail, the
+  ops alert email fires (`alert-send-whatsapp`). A failure Meta reports only later through the
+  status webhook (e.g. 131042 payment, after it accepted the send) does not fall back: the
+  `alert_deliveries` row turns `failed` with Meta's error, and the email alert already went out.
+  So keep the sender id set while Aracuya's own account has no approved `booking_alert`
+  template or no payment method.
 - Imported bookings (Airbnb, VRBO, Booking.com, Google calendar, aracuya.com) still never get
   automatic WhatsApp messages to the guest (docs/booking-sources.md). The manager alert is
   not a guest message.
