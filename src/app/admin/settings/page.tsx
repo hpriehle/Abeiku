@@ -174,14 +174,15 @@ export default async function SettingsPage({
 
   return (
     <div className="admin-page">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="admin-h1">Settings</h1>
+      {/* Wraps on a phone: the title keeps its row, the buttons go below it. */}
+      <div className="flex flex-wrap items-center gap-3 mb-6">
+        <h1 className="admin-h1 mr-auto">Settings</h1>
         {canManageTeam(session.role) && (
-          <Link href="/admin/settings/team" className="admin-btn-secondary text-sm ml-auto mr-3">
+          <Link href="/admin/settings/team" className="admin-btn-secondary text-sm">
             Team
           </Link>
         )}
-        <Link href="/admin/settings/account" className={`admin-btn-secondary text-sm mr-3 ${canManageTeam(session.role) ? "" : "ml-auto"}`}>
+        <Link href="/admin/settings/account" className="admin-btn-secondary text-sm">
           Login email and password
         </Link>
         {/* L3: platform admins and exempt hotels only */}

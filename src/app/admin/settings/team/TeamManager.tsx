@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/admin/api-client";
 import { copyText } from "@/components/partner/copy";
 
@@ -27,6 +27,13 @@ export function TeamManager() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- first load of the list
     load();
   }, [load]);
+
+  // "New link" and "Remove" sit at the bottom of the page, the link and any error at the top:
+  // bring them on screen (does nothing when they already are).
+  const feedback = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (issued || error) feedback.current?.scrollIntoView({ block: "nearest" });
+  }, [issued, error]);
 
   // One request at a time; shows the link (or the error) and refreshes the list.
   async function run(url: string, init: Parameters<typeof apiRequest>[1]) {
@@ -58,6 +65,7 @@ export function TeamManager() {
 
   return (
     <div className="space-y-6">
+      <div ref={feedback} className="space-y-6 scroll-mt-4">
       {error && <p className="admin-error" role="alert">{error}</p>}
 
       {issued && (
@@ -72,6 +80,7 @@ export function TeamManager() {
           </button>
         </div>
       )}
+      </div>
 
       <form onSubmit={add} className="admin-card space-y-4">
         <h2 className="admin-h2">Add a person</h2>
