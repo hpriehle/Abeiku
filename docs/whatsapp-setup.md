@@ -195,6 +195,21 @@ step, and the save then failed on a missing column, losing the token. The callba
   automatic WhatsApp messages to the guest (docs/booking-sources.md). The manager alert is
   not a guest message.
 
+## Check the live alert settings (read-only)
+Where the alerts go and whether they arrived, without sending anything. Run where `.env.local`
+has `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (only GET requests):
+
+```bash
+set -a; . <(grep -E '^SUPABASE_(URL|SERVICE_ROLE_KEY)=' .env.local); set +a
+q() { curl -s "$SUPABASE_URL/rest/v1/$1" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY"; echo; }
+q "hotels?select=slug,alert_email,alert_whatsapp,whatsapp_display_phone,whatsapp_phone_number_id&slug=in.(aracuya,test-hotel)"
+q "alert_deliveries?select=created_at,channel,recipient,status,error&order=created_at.desc&limit=10"
+```
+
+`alert_email` / `alert_whatsapp` are the recipients; `whatsapp_display_phone` is the number the
+hotel sends from (Aracuya: +233 59 795 7528, so that number is the sender, never a recipient).
+`alert_deliveries` has one row per recipient per alert with Meta's status and error.
+
 ## Follow-ups not built yet
 - Import synced chat history (`history` webhook) into the inbox; it's only acknowledged for now.
 - Lifecycle reminders (`src/lib/lifecycle`) still send free text, which fails outside
