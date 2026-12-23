@@ -6,7 +6,7 @@ const form = { check_in: "2027-01-08", check_out: "2027-01-10", room: "2 Rooms",
 const config = { url: "https://site.test/api/whatsapp-booked", secret: "s3cret" };
 const payloadOf = (f: Record<string, unknown> = form) => (buildBooked(f, thread, new Date("2026-12-23T10:00:00Z")) as { payload: BookedPayload }).payload;
 const stay = { check_in: "2027-01-08", check_out: "2027-01-10" };
-/** aracuya.com's 200 (its src/app/api/booked/README.md): flat fields, the booking as it holds it. */
+/** aracuya.com's 200 (its docs/booked-endpoint.md): flat fields, the booking as it holds it. */
 const held = { ok: true, status: "booked", booking_ref: "WA-X", ...stay, room: 2, room_label: "2 Rooms", amount: 2700, currency: "GHS", meta: "sent", repeat: false };
 const shown = { ...stay, room: "2 Rooms", amount: 2700, currency: "GHS" };
 const answer = (status: number, body: object = status < 300 ? held : {}) =>
