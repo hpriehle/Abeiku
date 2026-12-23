@@ -1,6 +1,6 @@
 # WhatsApp "Mark as booked": what Abeiku sends to aracuya.com
 
-**The contract is aracuya.com's**: `src/app/api/booked/README.md` in the aracuya repo
+**The contract is aracuya.com's**: `docs/booked-endpoint.md` in the aracuya repo
 (`POST https://aracuya.com/api/booked`). When this page and that one disagree, that one is
 right. This page only says how Abeiku uses it.
 
@@ -81,9 +81,8 @@ Checked in `src/lib/bookings/calendar-sync.ts` (`googleEventToBooking`, `syncHot
   these, so the sync is the only writer: one row.
 - Booking alerts are claimed per bookings row (`alert_new_sent_at`): one row, one "new
   booking" alert, after the sync that inserts it (within 15 minutes).
-- The row's total comes from the event's `totalGhs` property. The site's event has `amount`
-  and `currency` instead, so until the site also writes `totalGhs` (asked of the aracuya
-  desk) or the sync reads `amount` for `GHS`, the row's total is 0.
+- The row's total comes from the event's `totalGhs` property, which the site writes when the
+  currency is `GHS`.
 - The thread's "Booked" note is a `conversation_events` row (`event_type = 'wa_booked'`),
   not a booking.
 

@@ -2,7 +2,7 @@
 // which writes the calendar event (closing the night) and sends the Meta Purchase.
 // Abeiku writes no bookings row itself: the calendar sync imports the site's event
 // (source aracuya_web, external_ref = booking_ref), so the booking is one row and one alert.
-// The contract is aracuya.com's (its src/app/api/booked/README.md); what Abeiku sends and
+// The contract is aracuya.com's (its docs/booked-endpoint.md); what Abeiku sends and
 // reads of it: docs/whatsapp-booked-contract.md. Server-only.
 
 import { createHash } from "node:crypto";
