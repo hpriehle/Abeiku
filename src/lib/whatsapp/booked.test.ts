@@ -5,11 +5,12 @@ const thread = { conversationId: "c1", phone: "233200000000", guestName: "Test G
 const form = { check_in: "2027-01-08", check_out: "2027-01-10", room: "2 Rooms", guests: "3", amount: "2700", currency: "GHS" };
 const config = { url: "https://site.test/api/whatsapp-booked", secret: "s3cret" };
 const payloadOf = (f: Record<string, unknown> = form) => (buildBooked(f, thread, new Date("2026-12-23T10:00:00Z")) as { payload: BookedPayload }).payload;
-const held = { room: "2 Rooms", guests: 3, amount: 2700, currency: "GHS" };
 const stay = { check_in: "2027-01-08", check_out: "2027-01-10" };
-/** The site: with a 2xx it answers the booking as it holds it. */
-const answer = (status: number, booking: object | null = held) =>
-  vi.fn(async () => new Response(JSON.stringify(status < 300 && booking ? { ok: true, booking } : {}), { status })) as unknown as typeof fetch;
+/** aracuya.com's 200 (its src/app/api/booked/README.md): flat fields, the booking as it holds it. */
+const held = { ok: true, status: "booked", booking_ref: "WA-X", ...stay, room: 2, room_label: "2 Rooms", amount: 2700, currency: "GHS", meta: "sent", repeat: false };
+const shown = { ...stay, room: "2 Rooms", amount: 2700, currency: "GHS" };
+const answer = (status: number, body: object = status < 300 ? held : {}) =>
+  vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
 describe("bookedConfig", () => {
   it("is off until both the URL and the secret are set", () => {
@@ -27,7 +28,7 @@ describe("buildBooked", () => {
       phone: "+233200000000",
       check_in: "2027-01-08",
       check_out: "2027-01-10",
-      room: "2 Rooms",
+      room: 2,
       guests: 3,
       amount: 2700,
       currency: "GHS",
@@ -36,6 +37,12 @@ describe("buildBooked", () => {
     });
     const direct = buildBooked(form, { conversationId: "c2", phone: "233200000000" }) as { payload: BookedPayload };
     expect(direct.payload).toMatchObject({ guest_name: "WhatsApp guest", site_ref: null });
+    expect(payloadOf({ ...form, room: "Entire House" }).room).toBe(3);
+    expect(payloadOf({ ...form, room: "1 Room" }).room).toBe(1);
+    // The site wants a name of 2 to 100 characters.
+    const named = (guestName: string) => (buildBooked(form, { ...thread, guestName }) as { payload: BookedPayload }).payload.guest_name;
+    expect(named("K")).toBe("WhatsApp guest");
+    expect(named("x".repeat(150))).toHaveLength(100);
   });
 
   it("requires an amount and refuses bad input", () => {
@@ -48,10 +55,14 @@ describe("buildBooked", () => {
       { check_in: "2027-02-31" },
       { room: "Penthouse" },
       { guests: "0" },
+      { guests: "21" },
+      { check_in: "2026-12-22", check_out: "2026-12-24" }, // yesterday
+      { check_out: "2027-02-08" }, // 31 nights
+      { again: "x" },
       { currency: "BTC" },
       { currency: "USD" }, // cedis only for now
     ]) {
-      expect(buildBooked({ ...form, ...bad }, thread), JSON.stringify(bad)).toHaveProperty("error");
+      expect(buildBooked({ ...form, ...bad }, thread, new Date("2026-12-23T10:00:00Z")), JSON.stringify(bad)).toHaveProperty("error");
     }
   });
 
@@ -60,13 +71,17 @@ describe("buildBooked", () => {
     expect(payloadOf({ ...form, amount: "2800" }).booking_ref).toBe(payloadOf().booking_ref);
     expect(payloadOf({ ...form, check_out: "2027-01-11" }).booking_ref).not.toBe(payloadOf().booking_ref);
     expect(bookingRef("c2", "2027-01-08", "2027-01-10")).not.toBe(payloadOf().booking_ref);
+    // Undone on the site: the next booking of the same dates gets a new, again stable, ref.
+    expect(payloadOf({ ...form, again: 1 }).booking_ref).not.toBe(payloadOf().booking_ref);
+    expect(payloadOf({ ...form, again: 1 }).booking_ref).toBe(payloadOf({ ...form, again: 1 }).booking_ref);
+    expect(payloadOf({ ...form, again: 0 }).booking_ref).toBe(payloadOf().booking_ref);
   });
 });
 
 describe("sendBooked", () => {
   it("POSTs once with the Bearer secret and the body", async () => {
     const fetchImpl = answer(200);
-    expect(await sendBooked(payloadOf(), config, fetchImpl)).toEqual({ status: "booked", booking: { ...stay, ...held }, same: true });
+    expect(await sendBooked(payloadOf(), config, fetchImpl)).toEqual({ status: "booked", booking: shown, same: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0];
     expect(url).toBe(config.url);
@@ -79,13 +94,24 @@ describe("sendBooked", () => {
     // Same thread and dates (same ref), but the manager now typed 9999 / Entire House.
     const again = payloadOf({ ...form, amount: "9999", room: "Entire House" });
     expect(again.booking_ref).toBe(payloadOf().booking_ref);
-    expect(await sendBooked(again, config, answer(200))).toEqual({ status: "booked", booking: { ...stay, ...held }, same: false });
+    expect(await sendBooked(again, config, answer(200, { ...held, repeat: true }))).toEqual({ status: "booked", booking: shown, same: false });
+    // A repeat of the identical request (retry after a timeout) is simply booked.
+    expect(await sendBooked(payloadOf(), config, answer(200, { ...held, repeat: true }))).toEqual({ status: "booked", booking: shown, same: true });
   });
 
   it("does not call it booked when the site's 2xx doesn't say what it holds", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await sendBooked(payloadOf(), config, answer(200, null))).toEqual({ status: "failed" });
-    expect(await sendBooked(payloadOf(), config, answer(200, { room: "2 Rooms" }))).toEqual({ status: "failed" });
+    expect(await sendBooked(payloadOf(), config, answer(200, {}))).toEqual({ status: "failed" });
+    expect(await sendBooked(payloadOf(), config, answer(200, { ok: true, room_label: "2 Rooms" }))).toEqual({ status: "failed" });
+  });
+
+  it("tells an undone booking from taken dates, and passes on the site's sentence for a 400", async () => {
+    expect(await sendBooked(payloadOf(), config, answer(409, { error: "This booking was undone. Enter it again as a new booking.", code: "ref_undone" }))).toEqual({ status: "undone" });
+    expect(await sendBooked(payloadOf(), config, answer(409, { error: "Those dates are already booked", code: "dates_taken" }))).toEqual({ status: "taken" });
+    expect(await sendBooked(payloadOf(), config, answer(400, { error: "Check-in can't be in the past", code: "invalid", field: "check_in" }))).toEqual({
+      status: "refused",
+      error: "Check-in can't be in the past",
+    });
   });
 
   it("reports dates already taken on 409", async () => {

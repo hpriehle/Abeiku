@@ -5,9 +5,12 @@ import { apiRequest } from "@/lib/admin/api-client";
 import { BOOKED_CURRENCIES, SITE_ROOMS, type SiteMessage } from "@/lib/whatsapp/site-ref";
 import { ErrorNotice, useAdminAction } from "../../useAdminAction";
 
-type Booked = { check_in: string; check_out: string; room: string; guests: number; amount: number; currency: string };
+type Booked = { check_in: string; check_out: string; room: string; amount: number; currency: string };
 type Info = { available: boolean; enabled?: boolean; site?: SiteMessage | null; booked?: Booked | null };
-type Outcome = { status: "booked"; booked: Booked; same: boolean } | { status: "taken" } | { status: "failed" };
+type Outcome =
+  | { status: "booked"; booked: Booked; same: boolean }
+  | { status: "taken" | "undone" | "failed" }
+  | { status: "refused"; error: string };
 
 const API = "/api/admin/whatsapp-booked";
 
@@ -22,7 +25,9 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [step, setStep] = useState<"closed" | "form" | "confirm">("closed");
   const [form, setForm] = useState({ check_in: "", check_out: "", room: "", guests: "", amount: "", currency: "GHS" });
-  const [outcome, setOutcome] = useState<"taken" | "failed" | "kept" | null>(null);
+  const [outcome, setOutcome] = useState<"taken" | "undone" | "failed" | "kept" | null>(null);
+  // Bookings of these dates that were undone on the site: each needs a new ref (bookingRef).
+  const [again, setAgain] = useState(0);
   const { busy, error, setError, run } = useAdminAction();
 
   useEffect(() => {
@@ -53,10 +58,16 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
     setForm((f) => ({ ...f, [key]: e.target.value }));
 
   async function confirm() {
+    const n = outcome === "undone" ? again + 1 : again;
+    setAgain(n);
     setOutcome(null);
-    const r = await run("book", () => apiRequest<Outcome>(API, { method: "POST", json: { conversationId, ...form } }));
+    const r = await run("book", () => apiRequest<Outcome>(API, { method: "POST", json: { conversationId, ...form, again: n } }));
     if (!r) return;
     if (!r.ok) return setStep("form");
+    if (r.data.status === "refused") {
+      setError(r.data.error); // the site's own sentence
+      return setStep("form");
+    }
     if (r.data.status === "booked") {
       const { booked, same } = r.data;
       setInfo((i) => i && { ...i, booked });
@@ -93,6 +104,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
             onClick={() => {
               setError(null);
               setOutcome(null);
+              setAgain(0);
               setStep("form");
             }}
           >
@@ -109,9 +121,14 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
       )}
       {outcome === "kept" && booked && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
-          These dates were already booked from this chat as {money(booked.amount, booked.currency)} · {booked.room} ·{" "}
-          {booked.guests} {booked.guests === 1 ? "guest" : "guests"}. Nothing was changed. To change it, edit the booking on
-          the calendar.
+          These dates were already booked from this chat as {money(booked.amount, booked.currency)} · {booked.room}.
+          Nothing was changed. To change it, edit the booking on the calendar.
+        </p>
+      )}
+      {outcome === "undone" && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+          This booking was made before and then undone on aracuya.com&apos;s Booked page. Nothing is booked now. You can
+          book it again as a new booking.
         </p>
       )}
       {outcome === "failed" && (
@@ -127,12 +144,13 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
             e.preventDefault();
             setError(null);
             setOutcome(null);
+            setAgain(0);
             setStep("confirm");
           }}
         >
           <label className="block">
             <span className="admin-label">Check-in</span>
-            <input type="date" required className="admin-input w-full" value={form.check_in} onChange={set("check_in")} />
+            <input type="date" required min={new Date().toISOString().slice(0, 10)} className="admin-input w-full" value={form.check_in} onChange={set("check_in")} />
           </label>
           <label className="block">
             <span className="admin-label">Check-out</span>
@@ -149,7 +167,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
           </label>
           <label className="block">
             <span className="admin-label">Guests</span>
-            <input type="number" required min={1} max={50} step={1} inputMode="numeric" className="admin-input w-full" value={form.guests} onChange={set("guests")} />
+            <input type="number" required min={1} max={20} step={1} inputMode="numeric" className="admin-input w-full" value={form.guests} onChange={set("guests")} />
           </label>
           <label className="block">
             <span className="admin-label">Amount paid</span>
@@ -188,13 +206,24 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
             Book <strong>{form.room}</strong>, {stay(form.check_in, form.check_out)}, {form.guests}{" "}
             {form.guests === "1" ? "guest" : "guests"}, paid <strong>{money(Number(form.amount), form.currency)}</strong>?
           </p>
-          <p>This closes these nights on aracuya.com and counts the booking for the ad it came from.</p>
+          <p>
+            This closes these nights on aracuya.com{site?.siteRef ? " and counts the booking for the ad it came from" : ""}.
+          </p>
           <div className="flex justify-end gap-2">
-            <button type="button" className="admin-btn-ghost" disabled={busy} onClick={() => setStep("form")}>
+            <button
+              type="button"
+              className="admin-btn-ghost"
+              disabled={busy}
+              onClick={() => {
+                setOutcome(null);
+                setAgain(0);
+                setStep("form");
+              }}
+            >
               Back
             </button>
             <button type="button" className="admin-btn-primary" disabled={busy} onClick={confirm}>
-              {busy ? "Booking…" : outcome === "failed" ? "Try again" : "Confirm booking"}
+              {busy ? "Booking…" : outcome === "failed" ? "Try again" : outcome === "undone" ? "Book it again" : "Confirm booking"}
             </button>
           </div>
         </div>
