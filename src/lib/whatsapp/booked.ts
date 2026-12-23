@@ -21,8 +21,19 @@ export interface BookedPayload {
   booked_at: string;
 }
 
+/** A booking as the site holds it (its 200 answer). */
+export interface SiteBooking {
+  check_in: string;
+  check_out: string;
+  room: string;
+  guests: number;
+  amount: number;
+  currency: string;
+}
+
 export type BookedResult =
-  | { status: "booked" }
+  /** `booking` is what the site holds. `same` is false when that ref was already booked with other values: nothing was changed. */
+  | { status: "booked"; booking: SiteBooking; same: boolean }
   /** The site answered 409: someone else has those nights. */
   | { status: "taken" }
   | { status: "failed" };
@@ -94,7 +105,19 @@ export async function sendBooked(
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15_000),
     });
-    if (res.ok) return { status: "booked" };
+    if (res.ok) {
+      // Show only what the site holds: a ref it already knows keeps its first values.
+      const b = ((await res.json().catch(() => null)) as { booking?: Partial<SiteBooking> } | null)?.booking;
+      const guests = Number(b?.guests);
+      const amount = Number(b?.amount);
+      if (!b || typeof b.room !== "string" || typeof b.currency !== "string" || !(guests >= 1) || !(amount > 0)) {
+        console.error("[wa-booked] site answered 2xx without the booking");
+        return { status: "failed" };
+      }
+      const booking = { check_in: payload.check_in, check_out: payload.check_out, room: b.room, guests, amount, currency: b.currency };
+      const same = b.room === payload.room && guests === payload.guests && amount === payload.amount && b.currency === payload.currency;
+      return { status: "booked", booking, same };
+    }
     if (res.status === 409) return { status: "taken" };
     console.error("[wa-booked] site answered", res.status); // status only: no guest data in logs
     return { status: "failed" };

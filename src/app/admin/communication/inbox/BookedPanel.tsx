@@ -7,7 +7,7 @@ import { ErrorNotice, useAdminAction } from "../../useAdminAction";
 
 type Booked = { check_in: string; check_out: string; room: string; guests: number; amount: number; currency: string };
 type Info = { available: boolean; enabled?: boolean; site?: SiteMessage | null; booked?: Booked | null };
-type Outcome = { status: "booked"; booked: Booked } | { status: "taken" } | { status: "failed" };
+type Outcome = { status: "booked"; booked: Booked; same: boolean } | { status: "taken" } | { status: "failed" };
 
 const API = "/api/admin/whatsapp-booked";
 
@@ -22,7 +22,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [step, setStep] = useState<"closed" | "form" | "confirm">("closed");
   const [form, setForm] = useState({ check_in: "", check_out: "", room: "", guests: "", amount: "", currency: "GHS" });
-  const [outcome, setOutcome] = useState<"taken" | "failed" | null>(null);
+  const [outcome, setOutcome] = useState<"taken" | "failed" | "kept" | null>(null);
   const { busy, error, setError, run } = useAdminAction();
 
   useEffect(() => {
@@ -58,7 +58,9 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
     if (!r) return;
     if (!r.ok) return setStep("form");
     if (r.data.status === "booked") {
-      setInfo((i) => i && { ...i, booked: (r.data as { booked: Booked }).booked });
+      const { booked, same } = r.data;
+      setInfo((i) => i && { ...i, booked });
+      if (!same) setOutcome("kept");
       return setStep("closed");
     }
     setOutcome(r.data.status);
@@ -68,7 +70,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
   const siteFacts = site && [stay(site.checkIn, site.checkOut), site.room, site.siteRef ? `Ad: ${site.siteRef}` : null].filter(Boolean);
 
   return (
-    <div className="px-4 py-2 border-b border-gray-100 bg-gray-50 text-xs text-gray-700 space-y-2">
+    <div className="shrink-0 max-h-[60%] overflow-y-auto px-4 py-2 border-b border-gray-100 bg-gray-50 text-xs text-gray-700 space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {site && (
           <p className="min-w-0 break-words">
@@ -105,6 +107,13 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
           Those dates are already taken on the aracuya.com calendar. Nothing was booked.
         </p>
       )}
+      {outcome === "kept" && booked && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+          These dates were already booked from this chat as {money(booked.amount, booked.currency)} · {booked.room} ·{" "}
+          {booked.guests} {booked.guests === 1 ? "guest" : "guests"}. Nothing was changed. To change it, edit the booking on
+          the calendar.
+        </p>
+      )}
       {outcome === "failed" && (
         <p className="admin-error" role="alert">
           We couldn&apos;t reach aracuya.com, so the booking may not be saved yet. Try again: it can&apos;t be booked twice.
@@ -113,7 +122,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
 
       {step === "form" && (
         <form
-          className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+          className="grid grid-cols-2 xl:grid-cols-3 gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             setError(null);
@@ -155,7 +164,15 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
             </select>
           </label>
           <div className="col-span-full flex justify-end gap-2">
-            <button type="button" className="admin-btn-ghost" onClick={() => setStep("closed")}>
+            <button
+              type="button"
+              className="admin-btn-ghost"
+              onClick={() => {
+                setError(null);
+                setOutcome(null);
+                setStep("closed");
+              }}
+            >
               Cancel
             </button>
             <button type="submit" className="admin-btn-primary">

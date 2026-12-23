@@ -97,10 +97,8 @@ export async function POST(request: NextRequest) {
     const result = await sendBooked(built.payload, config);
     if (result.status !== "booked") return NextResponse.json(result);
 
-    const { guest_name: _name, phone: _phone, ...booked } = built.payload;
-    void _name;
-    void _phone;
-    // Only the thread's "Booked" note: the bookings row comes from the calendar sync.
+    // Only the thread's "Booked" note, with the values the site holds: the bookings row comes from the calendar sync.
+    const booked = { booking_ref: built.payload.booking_ref, ...result.booking, site_ref: built.payload.site_ref };
     await logEvent({
       hotelId: session.hotelId,
       conversationId: thread.conv.id,
@@ -108,7 +106,7 @@ export async function POST(request: NextRequest) {
       eventType: EVENT,
       metadata: { ...booked, by: session.email },
     });
-    return NextResponse.json({ status: "booked", booked });
+    return NextResponse.json({ status: "booked", booked, same: result.same });
   } catch (error) {
     console.error("[wa-booked] failed:", (error as Error)?.message);
     return NextResponse.json({ error: "Failed to mark as booked" }, { status: 500 });

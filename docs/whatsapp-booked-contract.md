@@ -47,7 +47,7 @@ Content-Type: application/json
 | `room` | string | Exactly one of `"1 Room"`, `"2 Rooms"`, `"Entire House"` (the site's tier labels). |
 | `guests` | integer | 1 to 50. |
 | `amount` | number | What the guest paid in total, greater than 0, at most 2 decimals. Always present. |
-| `currency` | string | `"GHS"` or `"USD"`. The Purchase `value`/`currency`. |
+| `currency` | string | Always `"GHS"` for now (the inbox offers cedis only: Abeiku's bookings row reads the amount from `totalGhs`). The Purchase `value`/`currency`. |
 | `site_ref` | string or `null` | The message's `Ref:` line (`whatsappAdRef`, e.g. `meta-siteboard-rounds`), at most 100 characters. `null` when the thread has no site message or the guest came without an ad. |
 | `booked_at` | ISO 8601 UTC | When the manager confirmed. Use as the Purchase `event_time`. |
 
@@ -59,14 +59,21 @@ choice; the calendar event is written either way.
 
 | Status | Body | Abeiku shows |
 |---|---|---|
-| `200` (or any 2xx) | `{"ok": true, "booking_ref": "WA-…"}` | Booked, with the amount |
+| `200` (or any 2xx) | `{"ok": true, "booking_ref": "WA-…", "created": true, "booking": {"room": "2 Rooms", "guests": 3, "amount": 2700, "currency": "GHS"}}` | Booked, with the amount **from `booking`** |
 | `409` | `{"error": "dates_taken"}` | "Those dates are already taken". Nothing was booked |
 | `401` | wrong or missing Bearer secret | "Couldn't reach aracuya.com", with Try again |
 | `400` / `422` | invalid body | same as above |
 | `5xx`, timeout (15 s), network error | | same as above |
 
-Abeiku reads only the status code. It never retries by itself: only the manager's
-**Try again** sends the request again, with the same body.
+`booking` is required in a 2xx answer: it is the booking **as the site holds it** (read from
+the calendar event), not an echo of the request. Abeiku shows and stores those values only. A
+2xx without `booking.room`, `booking.guests`, `booking.amount` and `booking.currency` is
+treated as "couldn't reach". `created` (`true` for a new event, `false` for a known ref) is
+informative; Abeiku doesn't depend on it.
+
+Abeiku never retries by itself: only the manager's **Try again** sends the request again,
+with the same `booking_ref` and values. Only `booked_at` is new on every attempt, so don't
+compare whole bodies.
 
 ## Idempotency (the site must do this)
 
@@ -75,7 +82,8 @@ dates always send the same `booking_ref`: a retry after a timeout, a double tap 
 manager can never ask for a second booking.
 
 - **Look up `booking_ref` first, before the availability check.** If an event with that
-  `bookingId` already exists, answer `200` and do nothing else: no second event, no second
+  `bookingId` already exists (a live event: not deleted or cancelled), answer `200` with
+  `created: false` and that event's values in `booking`, and do nothing else: no second event, no second
   Purchase. (Checking availability first would answer `409` to a retry of a booking that did
   go through, because its own event holds the dates.)
 - Otherwise check the nights. Aracuya takes one party a night: any event on a night means
@@ -83,6 +91,16 @@ manager can never ask for a second booking.
 - Then write the event and send the Purchase with `event_id = booking_ref`, so Meta also
   counts a repeat once.
 - If the calendar write fails, answer `5xx` and send no Purchase.
+
+**A known ref with different values** (the manager marks the same dates again with another
+amount, room or guest count, or edits the form before retrying after a timeout): the site
+changes nothing and answers `200` with the values it holds. Abeiku then tells the manager
+"already booked as …, nothing was changed, edit the booking on the calendar" and shows the
+site's values, never the ones typed.
+
+**Deleted, then booked again**: once the event is deleted from the calendar the ref is unknown
+again, so the same request creates a new event (`created: true`) and sends a Purchase with the
+same `event_id` (Meta counts a repeat `event_id` once within its deduplication window).
 
 Different dates in the same thread give a different `booking_ref` (a second stay). The site
 has no "change" or "cancel" call: to move or cancel a booking, edit or delete the calendar
@@ -104,7 +122,7 @@ Write it the way `confirmBooking` leaves a paid website booking:
 | `status` | `confirmed` |
 | `rooms` | `1`, `2` or `3` (Entire House) |
 | `guestName`, `guestPhone`, `guests` | from the body |
-| `totalGhs` | the amount when `currency` is `GHS`; leave out otherwise |
+| `totalGhs` | the `amount` (always cedis for now). Abeiku's sync reads the row's total from it. |
 | `provider` | `whatsapp` |
 | `checkIn`, `checkOut` | from the body |
 

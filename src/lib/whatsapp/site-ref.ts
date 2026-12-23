@@ -5,7 +5,8 @@
 
 /** Room choices exactly as aracuya.com names them (its src/data/rooms.ts). */
 export const SITE_ROOMS = ["1 Room", "2 Rooms", "Entire House"] as const;
-export const BOOKED_CURRENCIES = ["GHS", "USD"] as const;
+// shortcut: cedis only, the calendar sync reads the amount as totalGhs; add USD when the bookings row can carry a currency.
+export const BOOKED_CURRENCIES = ["GHS"] as const;
 
 export interface SiteMessage {
   checkIn?: string; // YYYY-MM-DD
