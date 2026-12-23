@@ -29,6 +29,8 @@ interface SessionInfo {
   waba_id?: string;
   business_id?: string;
   is_on_biz_app?: boolean;
+  // Raw finish event name; the server decides what it means.
+  event?: string;
 }
 
 export function EmbeddedSignup() {
@@ -36,6 +38,7 @@ export function EmbeddedSignup() {
   const [sdkReady, setSdkReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
+  const [newNumber, setNewNumber] = useState(false);
   const sessionInfoRef = useRef<SessionInfo | null>(null);
 
   const appId = process.env.NEXT_PUBLIC_WHATSAPP_APP_ID;
@@ -56,11 +59,7 @@ export function EmbeddedSignup() {
 
       if (data.type === "WA_EMBEDDED_SIGNUP") {
         if (data.event === "FINISH" || data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") {
-          sessionInfoRef.current = {
-            ...data.data,
-            is_on_biz_app:
-              data.data?.is_on_biz_app ?? data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
-          };
+          sessionInfoRef.current = { ...data.data, event: data.event };
         } else if (data.event === "ERROR") {
           console.error("Embedded Signup error:", data.data);
         }
@@ -112,7 +111,8 @@ export function EmbeddedSignup() {
 
         const sessionInfo = sessionInfoRef.current;
         const wabaId = sessionInfo?.messaging_account_ids?.[0] ?? sessionInfo?.waba_id;
-        if (!sessionInfo?.phone_number_id || !wabaId) {
+        // The WhatsApp Business app finish event carries no phone_number_id; the server looks it up.
+        if (!sessionInfo || !wabaId) {
           setConnecting(false);
           setError(
             "Could not retrieve WhatsApp account details. Please try again."
@@ -129,7 +129,10 @@ export function EmbeddedSignup() {
               phoneNumberId: sessionInfo.phone_number_id,
               wabaId,
               businessId: sessionInfo.business_id,
-              isOnBizApp: !!sessionInfo.is_on_biz_app,
+              finishEvent: sessionInfo.event,
+              // Raw: a missing flag stays missing (JSON drops undefined), it is not false.
+              isOnBizApp: sessionInfo.is_on_biz_app,
+              newNumber,
             }),
           });
 
@@ -184,6 +187,24 @@ export function EmbeddedSignup() {
         number: you can keep chatting from the app while Abeiku sends templates.
         Keep the app open on your phone while it syncs.
       </p>
+
+      <label className="flex items-start gap-2 text-sm text-gray-700 mb-2">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={newNumber}
+          onChange={(e) => setNewNumber(e.target.checked)}
+          disabled={connecting}
+        />
+        This is a new number, not used in any WhatsApp app
+      </label>
+      {newNumber && (
+        <p className="text-sm text-amber-700 mb-4">
+          Warning: leave this off if the number is used in WhatsApp or the
+          WhatsApp Business app on any phone. Connecting it as a new number can
+          log that phone out of the app.
+        </p>
+      )}
 
       <button
         onClick={handleConnect}
