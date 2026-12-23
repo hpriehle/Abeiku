@@ -50,7 +50,7 @@ Meta app: **Abeiku**, App ID `1416351276566026` (developers.facebook.com, curren
 | `NEXT_PUBLIC_WHATSAPP_CONFIG_ID` | Facebook Login for Business configuration ID | Built into the page: redeploy after setting. |
 | `WHATSAPP_ALERT_TEMPLATE` | optional, default `booking_alert` | Template used for manager alerts. |
 | `WHATSAPP_ALERT_TEMPLATE_LANG` | optional, default `en` | |
-| `WHATSAPP_ALERT_SENDER_HOTEL_ID` | optional, a hotel id, e.g. `013b60e4-e55f-46f9-966b-70e0773f42e4` (Test Hotel, Meta test number) | Platform alert sender: hotels with a manager alert number but no WhatsApp number of their own send their booking alerts from this hotel's connected number. The text still names the alerting hotel ("Booking alert for Aracuya: …"). A hotel with its own number always uses its own. The `booking_alert` template must be approved on the sender's WhatsApp Business Account; with Meta's test number, the manager number must also be on the test number's recipient list. Unset it once the hotel connects its own number (not required: its own number wins anyway). |
+| `WHATSAPP_ALERT_SENDER_HOTEL_ID` | optional, a hotel id, e.g. `013b60e4-e55f-46f9-966b-70e0773f42e4` (Test Hotel, Meta test number) | Platform alert sender: hotels with a manager alert number but no WhatsApp number of their own send their booking alerts from this hotel's connected number. The text still names the alerting hotel ("Booking alert for Aracuya: …"). A hotel with its own number sends from it, and from this sender if Meta refuses that send (see "Alert fallback" below). The `booking_alert` template must be approved on the sender's WhatsApp Business Account; with Meta's test number, the manager number must also be on the test number's recipient list. Keep it set: do not unset it when a hotel connects its own number, or the fallback is off. |
 
 Hotels' own access tokens and phone number IDs are stored per hotel in the database
 (Embedded Signup writes them), not in env.
@@ -189,8 +189,9 @@ step, and the save then failed on a missing column, losing the token. The callba
   ops alert email fires (`alert-send-whatsapp`). A failure Meta reports only later through the
   status webhook (e.g. 131042 payment, after it accepted the send) does not fall back: the
   `alert_deliveries` row turns `failed` with Meta's error, and the email alert already went out.
-  So keep the sender id set while Aracuya's own account has no approved `booking_alert`
-  template or no payment method.
+  Keeping the sender id set covers only the refusals Meta gives at send time (today: Aracuya's
+  account has no approved `booking_alert` template). It does not cover a payment failure that
+  Meta reports later; that needs a payment method on Aracuya's WhatsApp account.
 - Imported bookings (Airbnb, VRBO, Booking.com, Google calendar, aracuya.com) still never get
   automatic WhatsApp messages to the guest (docs/booking-sources.md). The manager alert is
   not a guest message.

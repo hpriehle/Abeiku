@@ -68,6 +68,7 @@ describe("metaRefusal", () => {
   });
   it("5xx, network errors, timeouts and anything else are not", () => {
     expect(metaRefusal(meta(500, 131000, "Something went wrong").message)).toBeNull();
+    expect(metaRefusal("WhatsApp API error: 408 Request Timeout")).toBeNull();
     expect(metaRefusal("fetch failed")).toBeNull();
     expect(metaRefusal("The operation was aborted due to timeout")).toBeNull();
     expect(metaRefusal(undefined)).toBeNull();
@@ -109,6 +110,7 @@ describe("no retry when the result is unknown (never twice)", () => {
     ["timeout", Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })],
     ["network error", new TypeError("fetch failed")],
     ["Meta 5xx", meta(500, 131000, "Something went wrong")],
+    ["HTTP 408 request timeout", new Error("WhatsApp API error: 408 Request Timeout")],
   ])("%s", async (_name, err) => {
     fails[ARACUYA] = err;
     const res = await metaWhatsAppAlerter(msg());

@@ -49,6 +49,7 @@ export const metaWhatsAppAlerter: WhatsAppAlerter = async (msg) => {
 export function metaRefusal(error: string | undefined): string | null {
   // shortcut: reads the text of the Error sendRequest throws (src/lib/whatsapp/client.ts); switch to a typed error if that client gets one
   const m = /^WhatsApp API error: (4\d\d) ([\s\S]*)/.exec(error ?? "");
+  if (m?.[1] === "408") return null; // request timeout: unknown result
   return m ? `${m[1]}/${/"code":\s*(\d+)/.exec(m[2])?.[1] ?? "?"}` : null;
 }
 
