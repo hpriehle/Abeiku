@@ -12,6 +12,8 @@ import {
 } from "@/lib/auth/password-reset";
 import { passwordChangedEmail } from "@/lib/auth/password-reset-emails";
 import { bumpSessionVersion, getAccountDb } from "@/lib/auth/account";
+import { MANAGER_ROLE } from "@/lib/admin/roles";
+import { sessionResponse } from "@/lib/admin/login";
 
 export async function POST(request: NextRequest) {
   let token: unknown;
@@ -51,10 +53,17 @@ export async function POST(request: NextRequest) {
 
     const user = await getAdminUserById(used.adminUserId);
     if (user) {
+      // A manager may have no email, only a username (same row, see src/lib/db/team.ts).
+      const { email, username } = user as { email: string | null; username?: string | null };
       // Unlock the account if it was locked by failed logins (the IP counter is left alone).
-      await clearKeys(await getAttemptStore(), [loginKeys("admin", "", user.email)[1]]);
-      const result = await sendEmail({ to: user.email, ...passwordChangedEmail() });
-      if (!result.success) console.error("[reset-password] changed email failed:", result.error);
+      const logins = [email, username].filter((l): l is string => !!l);
+      await clearKeys(await getAttemptStore(), logins.map((l) => loginKeys("admin", "", l)[1]));
+      if (email) {
+        const result = await sendEmail({ to: email, ...passwordChangedEmail() });
+        if (!result.success) console.error("[reset-password] changed email failed:", result.error);
+      }
+      // A manager comes from a setup link on their phone: sign them in right away.
+      if (user.role === MANAGER_ROLE) return await sessionResponse(user);
     }
 
     return NextResponse.json({ success: true });

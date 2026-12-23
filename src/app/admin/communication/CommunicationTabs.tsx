@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { managerAllowed } from "@/lib/admin/roles";
 
 const tabs = [
   { href: "/admin/communication/inbox", label: "Inbox" },
@@ -10,7 +11,7 @@ const tabs = [
   { href: "/admin/communication/templates", label: "Bot Messages" },
 ];
 
-export function CommunicationTabs({ children }: { children: React.ReactNode }) {
+export function CommunicationTabs({ children, manager = false }: { children: React.ReactNode; manager?: boolean }) {
   const pathname = usePathname();
 
   return (
@@ -22,7 +23,8 @@ export function CommunicationTabs({ children }: { children: React.ReactNode }) {
       {/* Horizontal tab bar */}
       <div className="border-b border-gray-200 mb-6">
         <nav className="flex gap-6">
-          {tabs.map((tab) => {
+          {/* A manager only gets the tabs their login can open (the server enforces it). */}
+          {tabs.filter((tab) => !manager || managerAllowed(tab.href)).map((tab) => {
             const isActive =
               pathname === tab.href ||
               (tab.href === "/admin/communication/inbox" && pathname === "/admin/communication");

@@ -24,6 +24,10 @@ vi.mock("@/lib/db", () => ({
     email === "owner@hotel.com" ? { id: "u1", hotel_id: "h1", email, password_hash: "$2b$real", role: "owner" } : null,
   getHotelById: async () => ({ id: "h1", name: "Hotel", ...hotelBilling }),
 }));
+vi.mock("@/lib/db/team", () => ({
+  getAdminUserByUsername: async (username: string) =>
+    username.toLowerCase() === "dan" ? { id: "m1", hotel_id: "h1", email: null, username: "dan", password_hash: "$2b$real", role: "manager" } : null,
+}));
 
 const { POST } = await import("./route");
 
@@ -86,5 +90,28 @@ describe("POST /api/admin/auth billing gate (L2)", () => {
     expect(lastPayload?.billing).toBe("blocked");
     expect(await res.json()).toMatchObject({ success: true, next: "/signup" });
     hotelBilling = {};
+  });
+});
+
+describe("POST /api/admin/auth with a username", () => {
+  beforeEach(() => {
+    store = new MemoryAttemptStore();
+    lastPayload = null;
+  });
+
+  it("signs a manager in by username, whatever the case, with no email in the session", async () => {
+    const res = await login("Dan", "right-password");
+    expect(res.status).toBe(200);
+    expect(lastPayload).toMatchObject({ userId: "m1", hotelId: "h1", email: "", username: "dan", role: "manager" });
+  });
+
+  it("wrong password or unknown username: the same 401", async () => {
+    expect((await login("dan", "wrong")).status).toBe(401);
+    expect((await login("nobody", "right-password")).status).toBe(401);
+  });
+
+  it("an email still signs in the same way as before", async () => {
+    expect((await login("owner@hotel.com", "right-password")).status).toBe(200);
+    expect(lastPayload).toEqual({ userId: "u1", hotelId: "h1", email: "owner@hotel.com", hotelName: "Hotel", role: "owner" });
   });
 });

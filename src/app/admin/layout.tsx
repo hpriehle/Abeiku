@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { readSession } from "@/lib/admin/auth";
 import { loadBillingView } from "@/lib/billing";
 import { loadAdminFeatures, NO_FEATURES } from "@/lib/admin/features";
+import { MANAGER_ROLE } from "@/lib/admin/roles";
 import { AdminNav } from "./AdminNav";
 import { BillingBanner } from "./BillingBanner";
 import { VerifyEmailBanner } from "./VerifyEmailBanner";
@@ -32,7 +33,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     >
       <AdminNav
         hotelName={session?.hotelName || "Hotel Admin"}
-        email={session?.email || "Hotel Admin"}
+        email={session?.email || session?.username || "Hotel Admin"}
+        manager={session?.role === MANAGER_ROLE}
         platformAdmin={session?.role === "platform_admin"}
         showPlan={!!billing && !billing.legacy && !billing.exempt}
         showCommunication={features.communication}
@@ -41,7 +43,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
       <main className="flex-1 min-w-0 overflow-y-auto">
         {billing?.banner && <BillingBanner banner={billing.banner} />}
-        {read.session && read.emailVerified === false && <VerifyEmailBanner email={read.session.email} />}
+        {/* Not for a manager: no email to confirm, or no way to (the account API is closed to them). */}
+        {read.session && read.session.role !== MANAGER_ROLE && read.emailVerified === false && <VerifyEmailBanner email={read.session.email} />}
         {children}
       </main>
     </div>
