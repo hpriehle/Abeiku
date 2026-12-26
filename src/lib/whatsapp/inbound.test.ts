@@ -59,6 +59,39 @@ describe("WhatsApp booking bot switch (F2 item 3)", () => {
     expect(d.recordMessage).not.toHaveBeenCalled(); // the bot logs it itself
   });
 
+  it("first message of a chat: onNewChat once, after the message is stored", async () => {
+    const order: string[] = [];
+    const d = { ...deps(), onNewChat: vi.fn(async () => void order.push("alert")) };
+    d.recordMessage.mockImplementation(async () => (order.push("stored"), true));
+    await processInbound(d, { id: "h1" }, msg, msg.from, "Ama");
+    expect(order).toEqual(["stored", "alert"]);
+    expect(d.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Ama");
+  });
+
+  it("onNewChat: not inside 24 h of the last message, again after 25 h; the stored name is used", async () => {
+    const ago = (h: number) => ({ guest_name: "Kofi", last_message_at: new Date(Date.now() - h * 3600_000).toISOString() }) as Partial<Conversation>;
+    const recent = { ...deps(ago(1 / 60)), onNewChat: vi.fn(async () => {}) };
+    await processInbound(recent, { id: "h1" }, msg, msg.from);
+    expect(recent.recordMessage).toHaveBeenCalled();
+    expect(recent.onNewChat).not.toHaveBeenCalled();
+
+    const old = { ...deps(ago(25)), onNewChat: vi.fn(async () => {}) };
+    await processInbound(old, { id: "h1" }, msg, msg.from);
+    expect(old.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Kofi");
+  });
+
+  it("the 24 h check uses the time from before the new message is recorded", async () => {
+    const conv = { guest_name: "Kofi", last_message_at: new Date(Date.now() - 25 * 3600_000).toISOString() };
+    const d = { ...deps(conv as Partial<Conversation>), onNewChat: vi.fn(async () => {}) };
+    // What the real recordMessage does: move last_message_at to now.
+    const live = await d.getConversation();
+    d.recordMessage.mockImplementation(async () => (((live as unknown as typeof conv).last_message_at = new Date().toISOString()), true));
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.onNewChat).toHaveBeenCalledTimes(1);
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.onNewChat).toHaveBeenCalledTimes(1);
+  });
+
   it("previews non-text messages", () => {
     expect(inboundPreview({ ...msg, type: "image", text: undefined })).toBe("[image]");
   });

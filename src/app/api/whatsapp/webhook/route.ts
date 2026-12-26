@@ -11,6 +11,7 @@ import {
 import { hotelStorage } from "@/lib/hotel-context";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
+import { sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
 import { checkWebhookSignature } from "@/lib/whatsapp/signature";
 import { supabase } from "@/lib/supabase/client";
 import { opsAlert } from "@/lib/ops/alerts";
@@ -164,7 +165,13 @@ export async function POST(request: NextRequest) {
             // Booking bot only if switched on for this hotel (default off);
             // otherwise the message is just stored for the inbox.
             try {
-              await processInbound(inboundDeps, hotel, message as WhatsAppMessage, message.from, senderName);
+              await processInbound(
+                { ...inboundDeps, onNewChat: (m, phone, name) => sendInboxAlert(hotel.slug, m, phone, name) },
+                hotel,
+                message as WhatsAppMessage,
+                message.from,
+                senderName,
+              );
             } catch (error) {
               console.error(`Error handling message from ${message.from} (hotel: ${hotel.slug}):`, error);
               await opsAlert("whatsapp-webhook", `WhatsApp message for ${hotel.slug} could not be handled`, error);

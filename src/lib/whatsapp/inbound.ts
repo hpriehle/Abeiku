@@ -9,6 +9,7 @@
 import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
+import { startsNewChat } from "./inbox-alert";
 
 export function isBookingBotEnabled(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled"> | null | undefined): boolean {
   return hotel?.whatsapp_booking_bot_enabled === true;
@@ -46,6 +47,8 @@ export interface InboundDeps {
   /** The booking bot. Only called when the hotel has it switched on. */
   handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<void>;
   markAsRead: (messageId: string) => Promise<unknown>;
+  /** First message of a chat, or the first after 24 h of silence. Called after the message is stored; must not throw. */
+  onNewChat?: (message: WhatsAppMessage, phone: string, name?: string | null) => Promise<void>;
 }
 
 /** Store an incoming message for the inbox without replying. */
@@ -58,6 +61,8 @@ export async function storeInboundOnly(
 ): Promise<boolean> {
   const guestState = await deps.determineGuestState(hotelId, senderPhone);
   let conversation = await deps.getConversation(hotelId, senderPhone);
+  // Read here: recordMessage below moves last_message_at to now.
+  const newChat = startsNewChat((conversation as { last_message_at?: string | null } | null)?.last_message_at);
   if (!conversation) {
     conversation = await deps.upsertConversation(hotelId, senderPhone, {
       guest_state: guestState,
@@ -71,7 +76,7 @@ export async function storeInboundOnly(
     });
   }
 
-  return deps.recordMessage({
+  const stored = await deps.recordMessage({
     hotelId,
     conversationId: conversation.id,
     phone: senderPhone,
@@ -85,6 +90,8 @@ export async function storeInboundOnly(
     guestState,
     step: conversation.step,
   });
+  if (newChat) await deps.onNewChat?.(message, senderPhone, senderName ?? conversation.guest_name);
+  return stored;
 }
 
 /** Route one incoming message: booking bot if switched on for the hotel, else inbox only. */

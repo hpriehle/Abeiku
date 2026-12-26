@@ -6,7 +6,7 @@ const hotel = { id: "h1", slug: "aracuya", name: "Aracuya", whatsapp_booking_bot
 const recordMessage = vi.fn<(p: unknown) => Promise<boolean>>(async () => true);
 const handleMessage = vi.fn(async () => {});
 const markAsRead = vi.fn<(id: string) => Promise<object>>(async () => ({}));
-const conv = { id: "c1", phone: "233200000001", guest_state: "lead", step: "idle", guest_name: null };
+const conv = { id: "c1", phone: "233200000001", guest_state: "lead", step: "idle", guest_name: null, last_message_at: null as string | null };
 
 vi.mock("@/lib/supabase/client", () => ({ supabase: {} }));
 const updateAlertDeliveryStatus = vi.fn(async (..._a: unknown[]) => {});
@@ -47,8 +47,18 @@ const payload = JSON.stringify({
 const post = (body: string, sig?: string) =>
   POST(new NextRequest("https://abeiku.com/api/whatsapp/webhook", { method: "POST", body, headers: sig ? { "x-hub-signature-256": sig } : {} }));
 
+const hubFetch = vi.fn<(url: string, init: RequestInit) => Promise<{ ok: boolean; status: number }>>(async () => ({ ok: true, status: 200 }));
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal("fetch", hubFetch);
+  conv.last_message_at = null;
+  hotel.slug = "aracuya";
+  process.env.HUB_INGEST_TOKEN = "hub-token";
+  process.env.HUB_LEAD_SITES = "aracuya=aracuya";
+  delete process.env.HUB_LEAD_URL;
+  delete process.env.RESEND_API_KEY;
   process.env.WHATSAPP_APP_SECRET = SECRET;
   process.env.WHATSAPP_VERIFY_TOKEN = "verify-me";
 });
@@ -107,6 +117,72 @@ describe("POST /api/whatsapp/webhook", () => {
       ["wamid.A", "read", null],
       ["wamid.B", "failed", "131026: Message undeliverable"],
     ]);
+  });
+});
+
+describe("New WhatsApp message alert to the hub", () => {
+  const send = () => post(payload, signBody(payload, SECRET));
+
+  it("first message of a chat: one alert with name, number and first line", async () => {
+    expect((await send()).status).toBe(200);
+    expect(hubFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(hubFetch.mock.calls[0][1].body as string)).toEqual({
+      site: "aracuya",
+      external_id: "wamid.1",
+      name: "Ama",
+      phone: "+233200000001",
+      message: "New WhatsApp message\n\nHello, a room for Friday?",
+      page: "WhatsApp",
+      is_test: false,
+    });
+  });
+
+  it("a later message inside 24 h, or the same webhook delivered again: stored, no alert", async () => {
+    conv.last_message_at = hoursAgo(1 / 60);
+    expect((await send()).status).toBe(200);
+    expect(recordMessage).toHaveBeenCalledTimes(1);
+    expect(hubFetch).not.toHaveBeenCalled();
+  });
+
+  it("first message after 25 h of silence: alert again", async () => {
+    conv.last_message_at = hoursAgo(25);
+    await send();
+    expect(hubFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a hotel that is not switched on, or env unset: stored, nothing sent", async () => {
+    hotel.slug = "other-hotel";
+    await send();
+    hotel.slug = "aracuya";
+    delete process.env.HUB_INGEST_TOKEN;
+    await send();
+    expect(recordMessage).toHaveBeenCalledTimes(2);
+    expect(hubFetch).not.toHaveBeenCalled();
+  });
+
+  it("echo from the phone, status update and reaction: no alert", async () => {
+    const wrap = (field: string, value: object) =>
+      JSON.stringify({ object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field, value: { metadata: { phone_number_id: "PNID" }, ...value } }] }] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const body of [
+      wrap("smb_message_echoes", { message_echoes: [{ from: "233597957528", to: "233200000001", id: "wamid.2", timestamp: "2", type: "text", text: { body: "Yes" } }] }),
+      wrap("messages", { statuses: [{ id: "wamid.A", status: "read", timestamp: "3", recipient_id: "233200000001" }] }),
+      wrap("messages", { messages: [{ from: "233200000001", id: "wamid.3", timestamp: "3", type: "reaction", reaction: { message_id: "wamid.2", emoji: "👍" } }] }),
+    ]) {
+      expect((await post(body, signBody(body, SECRET))).status).toBe(200);
+    }
+    expect(hubFetch).not.toHaveBeenCalled();
+  });
+
+  it("hub down: the message is still stored, the webhook still answers 200, an ops alert without guest data", async () => {
+    hubFetch.mockRejectedValueOnce(new Error("fetch failed"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await send()).status).toBe(200);
+    expect(recordMessage).toHaveBeenCalledTimes(1);
+    expect(hubFetch).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(errors.mock.calls);
+    expect(logged).toContain("[ops-alert] whatsapp-inbox-alert");
+    expect(logged).not.toMatch(/Ama|233200000001|Friday|hub-token/);
   });
 });
 
