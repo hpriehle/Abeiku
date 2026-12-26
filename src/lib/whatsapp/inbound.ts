@@ -50,7 +50,7 @@ export interface InboundDeps {
   /** Time of the chat's last message before this one, reactions left out; null = none. */
   lastMessageAt?: (hotelId: string, conversationId: string) => Promise<string | null>;
   /** First message of a chat, or the first after 24 h of silence. Called after the message is stored; must not throw. */
-  onNewChat?: (message: WhatsAppMessage, phone: string, name?: string | null) => Promise<void>;
+  onNewChat?: (message: WhatsAppMessage, phone: string, name: string | null | undefined, quietSince: string) => Promise<void>;
 }
 
 /** Store an incoming message for the inbox without replying. */
@@ -65,6 +65,7 @@ export async function storeInboundOnly(
   let conversation = await deps.getConversation(hotelId, senderPhone);
   // Read here, before recordMessage below stores the new message.
   let newChat = false;
+  let quietSince = "first";
   if ((message.type as string) !== "reaction") {
     let lastAt = (conversation as { last_message_at?: string | null } | null)?.last_message_at;
     try {
@@ -74,6 +75,7 @@ export async function storeInboundOnly(
       // Keep last_message_at: a failed lookup must never lose the message.
     }
     newChat = startsNewChat(lastAt);
+    quietSince = lastAt ?? "first";
   }
   if (!conversation) {
     conversation = await deps.upsertConversation(hotelId, senderPhone, {
@@ -102,7 +104,7 @@ export async function storeInboundOnly(
     guestState,
     step: conversation.step,
   });
-  if (newChat) await deps.onNewChat?.(message, senderPhone, senderName ?? conversation.guest_name);
+  if (newChat) await deps.onNewChat?.(message, senderPhone, senderName ?? conversation.guest_name, quietSince);
   return stored;
 }
 

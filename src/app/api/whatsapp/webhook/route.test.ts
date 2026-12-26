@@ -131,7 +131,7 @@ describe("New WhatsApp message alert to the hub", () => {
     expect(hubFetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(hubFetch.mock.calls[0][1].body as string)).toEqual({
       site: "aracuya",
-      external_id: "wamid.1",
+      external_id: "wa-233200000001-first",
       name: "Ama",
       phone: "+233200000001",
       message: "New WhatsApp message\n\nHello, a room for Friday?",
@@ -210,7 +210,7 @@ describe("New WhatsApp message alert to the hub", () => {
 
     await guest("wamid.3", { type: "text", text: { body: "Can we book Friday?" } });
     expect(hubFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(hubFetch.mock.calls[1][1].body as string)).toMatchObject({ external_id: "wamid.3", message: "New WhatsApp message\n\nCan we book Friday?" });
+    expect(JSON.parse(hubFetch.mock.calls[1][1].body as string)).toMatchObject({ external_id: expect.stringMatching(/^wa-233200000001-/), message: "New WhatsApp message\n\nCan we book Friday?" });
 
     await guest("wamid.4", { type: "text", text: { body: "For two" } });
     expect(hubFetch).toHaveBeenCalledTimes(2);

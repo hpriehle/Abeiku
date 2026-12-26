@@ -88,6 +88,17 @@ describe("firstLine", () => {
 });
 
 describe("sendInboxAlert", () => {
+  it("messages arriving at the same instant share one alert id", async () => {
+    const fetchSpy = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchSpy);
+    vi.stubEnv("HUB_INGEST_TOKEN", "t");
+    vi.stubEnv("HUB_LEAD_SITES", "aracuya=aracuya");
+    await sendInboxAlert("aracuya", msg(), "233200000001", "Ama", "first");
+    await sendInboxAlert("aracuya", { ...msg(), id: "wamid.other" }, "233200000001", "Ama", "first");
+    const ids = (fetchSpy.mock.calls as unknown as [string, { body: string }][]).map((c) => JSON.parse(c[1].body).external_id);
+    expect(ids).toEqual(["wa-233200000001-first", "wa-233200000001-first"]);
+  });
+
   it("sends name, number and first line to the hub, keyed by the WhatsApp message id", async () => {
     await sendInboxAlert("aracuya", msg(), "233200000001", "Ama");
     expect(fetchMock).toHaveBeenCalledTimes(1);

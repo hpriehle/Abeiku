@@ -65,7 +65,7 @@ describe("WhatsApp booking bot switch (F2 item 3)", () => {
     d.recordMessage.mockImplementation(async () => (order.push("stored"), true));
     await processInbound(d, { id: "h1" }, msg, msg.from, "Ama");
     expect(order).toEqual(["stored", "alert"]);
-    expect(d.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Ama");
+    expect(d.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Ama", "first");
   });
 
   it("onNewChat: not inside 24 h of the last message, again after 25 h; the stored name is used", async () => {
@@ -77,7 +77,7 @@ describe("WhatsApp booking bot switch (F2 item 3)", () => {
 
     const old = { ...deps(ago(25)), onNewChat: vi.fn(async () => {}) };
     await processInbound(old, { id: "h1" }, msg, msg.from);
-    expect(old.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Kofi");
+    expect(old.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Kofi", expect.any(String));
   });
 
   it("the 24 h check uses the time from before the new message is recorded", async () => {

@@ -68,7 +68,7 @@ export function firstLine(message: WhatsAppMessage): string {
 }
 
 /** One try, 3 seconds. Never throws: a hub that fails raises an ops alert and nothing else. */
-export async function sendInboxAlert(hotelSlug: string, message: WhatsAppMessage, phone: string, name?: string | null): Promise<void> {
+export async function sendInboxAlert(hotelSlug: string, message: WhatsAppMessage, phone: string, name?: string | null, quietSince?: string): Promise<void> {
   const site = hubSite(hotelSlug);
   if (!site) return;
   try {
@@ -77,7 +77,9 @@ export async function sendInboxAlert(hotelSlug: string, message: WhatsAppMessage
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.HUB_INGEST_TOKEN}` },
       body: JSON.stringify({
         site,
-        external_id: message.id, // the hub drops a repeat, so a webhook Meta delivers twice alerts once
+        // The hub drops a repeat id. Messages arriving at the same instant (a photo album) all see the
+        // same earlier message time, so they share one id and alert once.
+        external_id: quietSince ? `wa-${phone.replace(/\D/g, "")}-${quietSince}` : message.id,
         name: name?.trim() || "WhatsApp guest",
         phone: `+${phone.replace(/\D/g, "")}`,
         message: `New WhatsApp message\n\n${firstLine(message)}`,

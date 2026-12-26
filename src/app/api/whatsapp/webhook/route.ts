@@ -167,7 +167,7 @@ export async function POST(request: NextRequest) {
             // otherwise the message is just stored for the inbox.
             try {
               await processInbound(
-                { ...inboundDeps, onNewChat: (m, phone, name) => sendInboxAlert(hotel.slug, m, phone, name) },
+                { ...inboundDeps, onNewChat: (m, phone, name, since) => sendInboxAlert(hotel.slug, m, phone, name, since) },
                 hotel,
                 message as WhatsAppMessage,
                 message.from,

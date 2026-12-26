@@ -9,3 +9,5 @@ When a guest writes to a hotel's WhatsApp number, the webhook stores the message
 - **If the hub fails:** one try, 3 second timeout. The message is already stored and the webhook still answers 200; an ops alert (`whatsapp-inbox-alert`) is raised. There is no email fallback, and no guest data or token is logged.
 
 Code: `src/lib/whatsapp/inbox-alert.ts`, called from `storeInboundOnly` in `src/lib/whatsapp/inbound.ts`.
+
+Messages that arrive at the same instant share one alert id (number + time of the chat's previous message), so the hub shows one.
