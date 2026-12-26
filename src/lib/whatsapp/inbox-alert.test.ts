@@ -4,7 +4,15 @@ import type { WhatsAppMessage } from "./types";
 const opsAlert = vi.fn(async (..._a: unknown[]) => "sent");
 vi.mock("@/lib/ops/alerts", () => ({ opsAlert: (...a: unknown[]) => opsAlert(...a) }));
 
-const { startsNewChat, hubSite, firstLine, sendInboxAlert } = await import("./inbox-alert");
+// One fake chat_messages table: records the filters, answers with `answer`.
+const db = vi.hoisted(() => ({ calls: [] as unknown[][], answer: { data: null as { created_at: string } | null, error: null as Error | null } }));
+vi.mock("@/lib/supabase/client", () => {
+  const chain: Record<string, unknown> = { maybeSingle: async () => db.answer };
+  for (const m of ["from", "select", "eq", "neq", "order", "limit"]) chain[m] = (...a: unknown[]) => (db.calls.push([m, ...a]), chain);
+  return { supabase: chain };
+});
+
+const { startsNewChat, hubSite, firstLine, sendInboxAlert, lastMessageAt } = await import("./inbox-alert");
 
 const msg = (over: object = {}) =>
   ({ from: "233200000001", id: "wamid.1", timestamp: "1", type: "text", text: { body: "Hello\nA room for Friday?" }, ...over }) as unknown as WhatsAppMessage;
@@ -35,6 +43,21 @@ describe("startsNewChat", () => {
   it("24 h or more of silence: new again", () => {
     expect(startsNewChat("2026-12-25T12:00:00Z", now)).toBe(true);
     expect(startsNewChat("2026-12-25T11:00:00Z", now)).toBe(true);
+  });
+});
+
+describe("lastMessageAt", () => {
+  it("the chat's newest message that is not a reaction; null when there is none; throws on a database error", async () => {
+    db.calls.length = 0;
+    db.answer = { data: { created_at: "2026-12-25T10:00:00Z" }, error: null };
+    expect(await lastMessageAt("h1", "c1")).toBe("2026-12-25T10:00:00Z");
+    expect(db.calls).toEqual(
+      expect.arrayContaining([["from", "chat_messages"], ["eq", "hotel_id", "h1"], ["eq", "conversation_id", "c1"], ["neq", "message_type", "reaction"], ["order", "created_at", { ascending: false }]]),
+    );
+    db.answer = { data: null, error: null };
+    expect(await lastMessageAt("h1", "c1")).toBeNull();
+    db.answer = { data: null, error: new Error("db down") };
+    await expect(lastMessageAt("h1", "c1")).rejects.toThrow("db down");
   });
 });
 
@@ -90,9 +113,8 @@ describe("sendInboxAlert", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).name).toBe("WhatsApp guest");
   });
 
-  it("nothing for another hotel, a reaction, or with the env unset", async () => {
+  it("nothing for another hotel, or with the env unset", async () => {
     await sendInboxAlert("other-hotel", msg(), "233200000001", "Ama");
-    await sendInboxAlert("aracuya", msg({ type: "reaction", text: undefined, reaction: { emoji: "👍" } }), "233200000001", "Ama");
     vi.stubEnv("HUB_INGEST_TOKEN", "");
     await sendInboxAlert("aracuya", msg(), "233200000001", "Ama");
     expect(fetchMock).not.toHaveBeenCalled();

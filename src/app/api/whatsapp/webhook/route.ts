@@ -11,7 +11,7 @@ import {
 import { hotelStorage } from "@/lib/hotel-context";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
-import { sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
+import { lastMessageAt, sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
 import { checkWebhookSignature } from "@/lib/whatsapp/signature";
 import { supabase } from "@/lib/supabase/client";
 import { opsAlert } from "@/lib/ops/alerts";
@@ -24,6 +24,7 @@ const inboundDeps: InboundDeps = {
   recordMessage,
   handleMessage,
   markAsRead,
+  lastMessageAt,
 };
 
 /**

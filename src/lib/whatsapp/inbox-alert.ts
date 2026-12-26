@@ -3,6 +3,7 @@
 // message in either direction. See docs/whatsapp-inbox-alert.md.
 
 import { opsAlert } from "@/lib/ops/alerts";
+import { supabase } from "@/lib/supabase/client";
 import type { WhatsAppMessage } from "./types";
 
 const QUIET_MS = 24 * 60 * 60 * 1000;
@@ -11,6 +12,21 @@ const QUIET_MS = 24 * 60 * 60 * 1000;
 export function startsNewChat(lastMessageAt: string | null | undefined, now = Date.now()): boolean {
   // No (or unreadable) time gives NaN, which is never < QUIET_MS: a new chat.
   return !(now - Date.parse(lastMessageAt ?? "") < QUIET_MS);
+}
+
+/** Time of the chat's last message in either direction, reactions left out (they neither alert nor count). Null = none yet. Throws on a database error. */
+export async function lastMessageAt(hotelId: string, conversationId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("created_at")
+    .eq("hotel_id", hotelId)
+    .eq("conversation_id", conversationId)
+    .neq("message_type", "reaction")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.created_at ?? null;
 }
 
 /** Hub site for a hotel, from HUB_LEAD_SITES ("slug=site,slug=site"). Undefined = alerts off for this hotel. */
@@ -53,7 +69,6 @@ export function firstLine(message: WhatsAppMessage): string {
 
 /** One try, 3 seconds. Never throws: a hub that fails raises an ops alert and nothing else. */
 export async function sendInboxAlert(hotelSlug: string, message: WhatsAppMessage, phone: string, name?: string | null): Promise<void> {
-  if ((message.type as string) === "reaction") return;
   const site = hubSite(hotelSlug);
   if (!site) return;
   try {

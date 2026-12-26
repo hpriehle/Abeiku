@@ -47,6 +47,8 @@ export interface InboundDeps {
   /** The booking bot. Only called when the hotel has it switched on. */
   handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<void>;
   markAsRead: (messageId: string) => Promise<unknown>;
+  /** Time of the chat's last message before this one, reactions left out; null = none. */
+  lastMessageAt?: (hotelId: string, conversationId: string) => Promise<string | null>;
   /** First message of a chat, or the first after 24 h of silence. Called after the message is stored; must not throw. */
   onNewChat?: (message: WhatsAppMessage, phone: string, name?: string | null) => Promise<void>;
 }
@@ -61,8 +63,18 @@ export async function storeInboundOnly(
 ): Promise<boolean> {
   const guestState = await deps.determineGuestState(hotelId, senderPhone);
   let conversation = await deps.getConversation(hotelId, senderPhone);
-  // Read here: recordMessage below moves last_message_at to now.
-  const newChat = startsNewChat((conversation as { last_message_at?: string | null } | null)?.last_message_at);
+  // Read here, before recordMessage below stores the new message.
+  let newChat = false;
+  if ((message.type as string) !== "reaction") {
+    let lastAt = (conversation as { last_message_at?: string | null } | null)?.last_message_at;
+    try {
+      // last_message_at also moves for reactions, which must not count: ask the messages themselves.
+      if (conversation && deps.lastMessageAt) lastAt = await deps.lastMessageAt(hotelId, conversation.id);
+    } catch {
+      // Keep last_message_at: a failed lookup must never lose the message.
+    }
+    newChat = startsNewChat(lastAt);
+  }
   if (!conversation) {
     conversation = await deps.upsertConversation(hotelId, senderPhone, {
       guest_state: guestState,
