@@ -5,6 +5,7 @@ import type { ConversationListItem, ChatMessage } from "@/lib/db";
 import { ArrowLeft } from "lucide-react";
 import { MessageThread } from "./MessageThread";
 import { ReplyBox } from "./ReplyBox";
+import { BookedPanel } from "./BookedPanel";
 import { apiRequest } from "@/lib/admin/api-client";
 import { ErrorNotice } from "../../useAdminAction";
 
@@ -341,6 +342,8 @@ export function InboxTab({
                 </span>
               )}
             </div>
+
+            <BookedPanel key={selectedId} conversationId={selectedId} />
 
             {/* Messages */}
             <div className="flex-1 overflow-y-auto" tabIndex={0} role="log" aria-label="Messages">
