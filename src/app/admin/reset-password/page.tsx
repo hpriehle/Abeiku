@@ -7,7 +7,10 @@ import { useSearchParams } from "next/navigation";
 const MIN_LENGTH = 8;
 
 function ResetPasswordForm() {
-  const token = useSearchParams().get("token") ?? "";
+  const params = useSearchParams();
+  const token = params.get("token") ?? "";
+  // A setup link from Settings > Team: the hotel owner makes these, there is no email to send one to.
+  const setup = params.get("setup") === "1";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [show, setShow] = useState(false);
@@ -29,7 +32,12 @@ function ResetPasswordForm() {
         body: JSON.stringify({ token, password }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
+      if (res.ok && setup) {
+        // The server signed them in; /admin opens their first page. A full load, so the menu is
+        // drawn for the new session (a client navigation keeps the signed-out layout).
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/admin");
+      } else if (res.ok) {
         setDone(true);
       } else {
         setError(data.error || "Something went wrong. Please try again.");
@@ -53,6 +61,10 @@ function ResetPasswordForm() {
     );
   }
 
+  if (linkBad && setup) {
+    return <p className="admin-error" role="alert">This link doesn&apos;t work any more. Ask the hotel owner for a new one.</p>;
+  }
+
   if (linkBad) {
     return (
       <div>
@@ -69,7 +81,7 @@ function ResetPasswordForm() {
   return (
     <form onSubmit={handleSubmit}>
       <label htmlFor="password" className="admin-label mb-2">
-        New password
+        {setup ? "Choose a password" : "New password"}
       </label>
       <div className="relative">
         <input
@@ -109,7 +121,7 @@ function ResetPasswordForm() {
       {error && <p className="text-red-600 text-sm mt-2" role="alert">{error}</p>}
 
       <button type="submit" disabled={loading} className="admin-btn-primary w-full mt-4 py-3">
-        {loading ? "Saving..." : "Save new password"}
+        {loading ? "Saving..." : setup ? "Save and open the inbox" : "Save new password"}
       </button>
     </form>
   );

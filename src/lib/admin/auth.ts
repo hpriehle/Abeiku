@@ -8,7 +8,9 @@ const COOKIE_NAME = "admin_session";
 export interface SessionPayload {
   userId: string;
   hotelId: string;
+  /** "" for a login that only has a username (a manager without an email). */
   email: string;
+  username?: string;
   hotelName: string;
   role: string;
   /** "blocked": signed up but billing not set up (or ended); only the sign-up steps are open. */
@@ -69,8 +71,8 @@ export async function checkSessionToken(token: string): Promise<SessionRead> {
 
 /** A fresh token for the same login, with some claims changed (e.g. the new `sv` or email). */
 export async function reissueSessionToken(session: SessionPayload, changes: Partial<SessionPayload>): Promise<string> {
-  const { userId, hotelId, email, hotelName, role, billing, sv } = { ...session, ...changes };
-  return createSessionToken({ userId, hotelId, email, hotelName, role, ...(billing ? { billing } : {}), sv });
+  const { userId, hotelId, email, username, hotelName, role, billing, sv } = { ...session, ...changes };
+  return createSessionToken({ userId, hotelId, email, ...(username ? { username } : {}), hotelName, role, ...(billing ? { billing } : {}), sv });
 }
 
 export async function readSession(): Promise<SessionRead> {

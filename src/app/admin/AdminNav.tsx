@@ -39,6 +39,9 @@ const LINKS: NavLink[] = [
   { href: "/admin/simulator", label: "Simulator", icon: FlaskConical },
 ];
 
+/** What a manager can open (the server enforces it: src/lib/admin/roles.ts). */
+const MANAGER_LINKS = ["/admin/communication", "/admin/calendar", "/admin/bookings"];
+
 const COLLAPSE_KEY = "abeiku-admin-nav-collapsed";
 
 /**
@@ -51,6 +54,7 @@ export function AdminNav({
   hotelName,
   email,
   platformAdmin,
+  manager = false,
   showPlan = false,
   showCommunication = false,
   showSimulator = false,
@@ -58,6 +62,8 @@ export function AdminNav({
   hotelName: string;
   email: string;
   platformAdmin: boolean;
+  /** Role 'manager': only the inbox, calendar and bookings. */
+  manager?: boolean;
   /** L2: hotels on Abeiku billing get a "Plan" page (trial, card, cancel). */
   showPlan?: boolean;
   /** L3: WhatsApp inbox, only for hotels with WhatsApp connected (or exempt). See src/lib/admin/features.ts. */
@@ -69,9 +75,10 @@ export function AdminNav({
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
   const visible = LINKS.filter(
-    (l) => (l.href !== "/admin/communication" || showCommunication) && (l.href !== "/admin/simulator" || showSimulator),
+    (l) => (l.href !== "/admin/communication" || showCommunication) && (l.href !== "/admin/simulator" || showSimulator) &&
+      (!manager || MANAGER_LINKS.includes(l.href)),
   );
-  const withPlan = showPlan ? [...visible, { href: "/admin/plan", label: "Plan", icon: CreditCard }] : visible;
+  const withPlan = showPlan && !manager ? [...visible, { href: "/admin/plan", label: "Plan", icon: CreditCard }] : visible;
   const links = platformAdmin ? [...withPlan, { href: "/admin/platform", label: "Platform", icon: Building2 }] : withPlan;
 
   useEffect(() => {

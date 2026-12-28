@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
   if (!email || !email.includes("@") || email.length > 254) {
-    return NextResponse.json({ error: "Please enter your email address." }, { status: 400 });
+    return NextResponse.json({ error: "Please enter your email address. If you sign in with a username, ask the hotel owner for a new link." }, { status: 400 });
   }
 
   // Every request counts: 10 per 15 minutes per IP, 3 per hour per email.

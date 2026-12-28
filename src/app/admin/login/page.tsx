@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 export default function AdminLoginPage() {
@@ -9,7 +8,6 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,7 +22,10 @@ export default function AdminLoginPage() {
       });
 
       if (res.ok) {
-        router.push("/admin");
+        // A full load, so the menu is drawn for the new session (a client navigation keeps the
+        // signed-out layout: wrong name, and links this login may not have).
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/admin");
       } else {
         const data = await res.json();
         setError(data.error || "Invalid credentials");
@@ -51,11 +52,15 @@ export default function AdminLoginPage() {
 
         <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-lg p-8">
           <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
-            Email
+            Email or username
           </label>
           <input
             id="email"
-            type="email"
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="admin@hotel.com"

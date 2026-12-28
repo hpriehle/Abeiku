@@ -7,6 +7,8 @@
 import { createHash, randomBytes } from "crypto";
 
 export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+/** A setup link from Settings > Team is copied into a message by hand, so it gets longer. */
+export const SETUP_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MIN_PASSWORD_LENGTH = 8;
 /** bcrypt only reads the first 72 bytes; longer passwords would be silently cut. */
 export const MAX_PASSWORD_BYTES = 72;
@@ -41,12 +43,12 @@ export function newToken(): string {
 }
 
 /** Makes a token for this user, stores its hash, returns the token for the email link. */
-export async function createResetToken(store: ResetStore, adminUserId: string, now = Date.now()): Promise<string> {
+export async function createResetToken(store: ResetStore, adminUserId: string, now = Date.now(), ttlMs = RESET_TOKEN_TTL_MS): Promise<string> {
   const token = newToken();
   await store.insert({
     admin_user_id: adminUserId,
     token_hash: hashToken(token),
-    expires_at: new Date(now + RESET_TOKEN_TTL_MS).toISOString(),
+    expires_at: new Date(now + ttlMs).toISOString(),
   });
   return token;
 }
