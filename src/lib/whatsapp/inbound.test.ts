@@ -59,6 +59,68 @@ describe("WhatsApp booking bot switch (F2 item 3)", () => {
     expect(d.recordMessage).not.toHaveBeenCalled(); // the bot logs it itself
   });
 
+  it("first message of a chat: onNewChat once, after the message is stored", async () => {
+    const order: string[] = [];
+    const d = { ...deps(), onNewChat: vi.fn(async () => void order.push("alert")) };
+    d.recordMessage.mockImplementation(async () => (order.push("stored"), true));
+    await processInbound(d, { id: "h1" }, msg, msg.from, "Ama");
+    expect(order).toEqual(["stored", "alert"]);
+    expect(d.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Ama", "first");
+  });
+
+  it("onNewChat: not inside 24 h of the last message, again after 25 h; the stored name is used", async () => {
+    const ago = (h: number) => ({ guest_name: "Kofi", last_message_at: new Date(Date.now() - h * 3600_000).toISOString() }) as Partial<Conversation>;
+    const recent = { ...deps(ago(1 / 60)), onNewChat: vi.fn(async () => {}) };
+    await processInbound(recent, { id: "h1" }, msg, msg.from);
+    expect(recent.recordMessage).toHaveBeenCalled();
+    expect(recent.onNewChat).not.toHaveBeenCalled();
+
+    const old = { ...deps(ago(25)), onNewChat: vi.fn(async () => {}) };
+    await processInbound(old, { id: "h1" }, msg, msg.from);
+    expect(old.onNewChat).toHaveBeenCalledWith(msg, msg.from, "Kofi", expect.any(String));
+  });
+
+  it("the 24 h check uses the time from before the new message is recorded", async () => {
+    const conv = { guest_name: "Kofi", last_message_at: new Date(Date.now() - 25 * 3600_000).toISOString() };
+    const d = { ...deps(conv as Partial<Conversation>), onNewChat: vi.fn(async () => {}) };
+    // What the real recordMessage does: move last_message_at to now.
+    const live = await d.getConversation();
+    d.recordMessage.mockImplementation(async () => (((live as unknown as typeof conv).last_message_at = new Date().toISOString()), true));
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.onNewChat).toHaveBeenCalledTimes(1);
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.onNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reaction never starts a chat; the lookup that leaves reactions out decides, not last_message_at", async () => {
+    const reaction = { ...msg, id: "wamid.r", type: "reaction", text: undefined, reaction: { emoji: "👍" } } as unknown as WhatsAppMessage;
+    const first = { ...deps(), onNewChat: vi.fn(async () => {}) };
+    await processInbound(first, { id: "h1" }, reaction, msg.from, "Ama");
+    expect(first.recordMessage).toHaveBeenCalled();
+    expect(first.onNewChat).not.toHaveBeenCalled();
+
+    // A reaction just moved last_message_at, but the last real message is 30 h old.
+    const conv = { last_message_at: new Date().toISOString() } as Partial<Conversation>;
+    const lastMessageAt = vi.fn(async () => new Date(Date.now() - 30 * 3600_000).toISOString() as string | null);
+    const d = { ...deps(conv), onNewChat: vi.fn(async () => {}), lastMessageAt };
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(lastMessageAt).toHaveBeenCalledWith("h1", "c1");
+    expect(d.onNewChat).toHaveBeenCalledTimes(1);
+
+    // Only reactions so far (lookup finds nothing): the first text is a new chat.
+    lastMessageAt.mockResolvedValueOnce(null);
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.onNewChat).toHaveBeenCalledTimes(2);
+  });
+
+  it("lookup fails: the message is still stored and last_message_at decides", async () => {
+    const conv = { last_message_at: new Date().toISOString() } as Partial<Conversation>;
+    const d = { ...deps(conv), onNewChat: vi.fn(async () => {}), lastMessageAt: vi.fn(async () => Promise.reject(new Error("db down"))) };
+    await processInbound(d, { id: "h1" }, msg, msg.from);
+    expect(d.recordMessage).toHaveBeenCalled();
+    expect(d.onNewChat).not.toHaveBeenCalled();
+  });
+
   it("previews non-text messages", () => {
     expect(inboundPreview({ ...msg, type: "image", text: undefined })).toBe("[image]");
   });

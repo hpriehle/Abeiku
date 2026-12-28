@@ -9,6 +9,7 @@
 import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
+import { startsNewChat } from "./inbox-alert";
 
 export function isBookingBotEnabled(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled"> | null | undefined): boolean {
   return hotel?.whatsapp_booking_bot_enabled === true;
@@ -46,6 +47,10 @@ export interface InboundDeps {
   /** The booking bot. Only called when the hotel has it switched on. */
   handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<void>;
   markAsRead: (messageId: string) => Promise<unknown>;
+  /** Time of the chat's last message before this one, reactions left out; null = none. */
+  lastMessageAt?: (hotelId: string, conversationId: string) => Promise<string | null>;
+  /** First message of a chat, or the first after 24 h of silence. Called after the message is stored; must not throw. */
+  onNewChat?: (message: WhatsAppMessage, phone: string, name: string | null | undefined, quietSince: string) => Promise<void>;
 }
 
 /** Store an incoming message for the inbox without replying. */
@@ -58,6 +63,20 @@ export async function storeInboundOnly(
 ): Promise<boolean> {
   const guestState = await deps.determineGuestState(hotelId, senderPhone);
   let conversation = await deps.getConversation(hotelId, senderPhone);
+  // Read here, before recordMessage below stores the new message.
+  let newChat = false;
+  let quietSince = "first";
+  if ((message.type as string) !== "reaction") {
+    let lastAt = (conversation as { last_message_at?: string | null } | null)?.last_message_at;
+    try {
+      // last_message_at also moves for reactions, which must not count: ask the messages themselves.
+      if (conversation && deps.lastMessageAt) lastAt = await deps.lastMessageAt(hotelId, conversation.id);
+    } catch {
+      // Keep last_message_at: a failed lookup must never lose the message.
+    }
+    newChat = startsNewChat(lastAt);
+    quietSince = lastAt ?? "first";
+  }
   if (!conversation) {
     conversation = await deps.upsertConversation(hotelId, senderPhone, {
       guest_state: guestState,
@@ -71,7 +90,7 @@ export async function storeInboundOnly(
     });
   }
 
-  return deps.recordMessage({
+  const stored = await deps.recordMessage({
     hotelId,
     conversationId: conversation.id,
     phone: senderPhone,
@@ -85,6 +104,8 @@ export async function storeInboundOnly(
     guestState,
     step: conversation.step,
   });
+  if (newChat) await deps.onNewChat?.(message, senderPhone, senderName ?? conversation.guest_name, quietSince);
+  return stored;
 }
 
 /** Route one incoming message: booking bot if switched on for the hotel, else inbox only. */
