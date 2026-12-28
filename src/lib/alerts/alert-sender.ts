@@ -1,9 +1,10 @@
 // Which WhatsApp number sends a hotel's manager booking alerts.
 //
-// A hotel with its own connected number always sends from it. A hotel without one can
+// A hotel with its own connected number sends from it (and from the platform sender if Meta
+// refuses that send: metaWhatsAppAlerter in ./index.ts). A hotel without one can
 // borrow a "platform sender": the hotel named by env WHATSAPP_ALERT_SENDER_HOTEL_ID
 // (e.g. Test Hotel, which holds Meta's test number). The alert text still names the
-// alerting hotel. Unset env = no fallback (alerts only from a hotel's own number).
+// alerting hotel. Unset env = no platform sender (alerts only from a hotel's own number).
 
 type WhatsAppCreds = { whatsapp_access_token?: unknown; whatsapp_phone_number_id?: unknown };
 
