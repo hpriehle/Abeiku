@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "@/lib/db";
+import { refLine, refMeaning } from "@/lib/whatsapp/site-ref";
 
 function formatTime(dateStr: string): string {
   return new Date(dateStr).toLocaleTimeString("en-US", {
@@ -82,6 +83,7 @@ export function MessageThread({ messages }: { messages: ChatMessage[] }) {
 
         const isInbound = msg.direction === "inbound";
         const isAdmin = msg.sender_type === "admin";
+        const ref = isInbound ? refLine(msg.body) : undefined;
 
         return (
           <div key={msg.id}>
@@ -114,6 +116,8 @@ export function MessageThread({ messages }: { messages: ChatMessage[] }) {
                 <p className="text-sm whitespace-pre-wrap break-words">
                   {msg.body ? <FormattedText text={msg.body} /> : `[${msg.message_type}]`}
                 </p>
+
+                {ref && <p className="text-xs mt-1 font-medium text-blue-800 break-words">{refMeaning(ref).label}</p>}
 
                 {/* Interactive button chips */}
                 {msg.raw_payload &&
