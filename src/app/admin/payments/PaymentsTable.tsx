@@ -37,7 +37,11 @@ function Money({ amount, currency }: { amount: number | null; currency: string }
 
 function Stay({ p }: { p: HotelPayment }) {
   if (!p.check_in && !p.check_out) return <>Not recorded</>;
-  return <>{day(p.check_in)} → {day(p.check_out)}</>;
+  return (
+    <>
+      <span className="whitespace-nowrap">{day(p.check_in)}</span> → <span className="whitespace-nowrap">{day(p.check_out)}</span>
+    </>
+  );
 }
 
 export function PaymentsTable({ payments, viaAbeiku }: { payments: HotelPayment[]; viaAbeiku: boolean }) {

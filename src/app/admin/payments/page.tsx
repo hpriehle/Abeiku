@@ -50,10 +50,10 @@ export default async function PaymentsPage() {
       <h1 className="admin-h1">Payments</h1>
       <p className="admin-subtitle mb-6">
         Every payment Abeiku knows about: your website, WhatsApp bookings, Mobile Money and cards.
-        {!viaAbeiku && " None went through Abeiku: guests paid you directly, so there are no Abeiku fees or payouts to show."}
+        {payments.length > 0 && !viaAbeiku && " None went through Abeiku: guests paid you directly, so there are no Abeiku fees or payouts to show."}
       </p>
 
-      <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8 ${viaAbeiku ? "xl:grid-cols-5" : ""}`}>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-8 max-sm:[&>:first-child]:col-span-2">
         <StatCard
           icon={CircleCheck}
           label="Total Received"
