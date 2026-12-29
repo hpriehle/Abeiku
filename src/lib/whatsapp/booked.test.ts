@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { bookedConfig, bookingRef, buildBooked, sendBooked, type BookedPayload } from "./booked";
+import { parseSiteMessage } from "./site-ref";
 
 const thread = { conversationId: "c1", phone: "233200000000", guestName: "Test Guest", siteRef: "meta-siteboard-rounds" };
 const form = { check_in: "2027-01-08", check_out: "2027-01-10", room: "2 Rooms", guests: "3", amount: "2700", currency: "GHS" };
@@ -88,6 +89,16 @@ describe("sendBooked", () => {
     expect(init?.method).toBe("POST");
     expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer s3cret");
     expect(JSON.parse(init?.body as string)).toEqual(payloadOf());
+  });
+
+  it("sends the message's Ref exactly as written, not its meaning", async () => {
+    for (const ref of ["101800", "000", "meta-siteboard-rounds"]) {
+      const site = parseSiteMessage(`Hello, I'd like to book 1 Room at Aracuya. (GH₵800/night)\nGuests: 2\nRef: ${ref}`);
+      const built = buildBooked(form, { ...thread, siteRef: site?.siteRef }, new Date("2026-12-23T10:00:00Z")) as { payload: BookedPayload };
+      const fetchImpl = answer(200);
+      await sendBooked(built.payload, config, fetchImpl);
+      expect(JSON.parse(vi.mocked(fetchImpl).mock.calls[0][1]?.body as string).site_ref).toBe(ref);
+    }
   });
 
   it("shows what the site holds, not what was typed, when the ref was already booked with other values", async () => {

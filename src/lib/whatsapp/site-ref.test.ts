@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSiteMessage } from "./site-ref";
+import { parseSiteMessage, refLine, refMeaning } from "./site-ref";
 
 // The exact texts aracuya.com prefills (its whatsappBookingText and BookingWidget).
 const checkout = [
@@ -50,5 +50,53 @@ describe("parseSiteMessage", () => {
       expect(parseSiteMessage(body)).toBeNull();
     }
     expect(() => parseSiteMessage("Hello Aracuya, I'd like to book\nRef:\nTotal: GH₵\nCheck-in: " + "x".repeat(10_000))).not.toThrow();
+  });
+});
+
+describe("refLine", () => {
+  it("finds the Ref line of any message, as written", () => {
+    expect(refLine(checkout)).toBe("meta-siteboard-rounds");
+    expect(refLine("Hi, is the pool open?\r\nref: 101800 \r\nThanks")).toBe("101800");
+    expect(refLine("Hello Aracuya, I have a question.\nRef: 000")).toBe("000");
+    for (const none of [null, undefined, "", "Hi", "Ref:", "Ref:\n101", "My ref: 101"]) expect(refLine(none)).toBeUndefined();
+  });
+});
+
+describe("refMeaning", () => {
+  it.each([
+    // codes
+    ["101", "From: Meta ad, Siteboard rounds", true],
+    ["101800", "From: Meta ad, Siteboard rounds, saw GHS 800", true],
+    ["1021350", "From: Meta ad, Siteboard loop, saw GHS 1,350", true],
+    ["100", "From: Meta ad", true],
+    ["200", "From: Instagram ad", true],
+    ["300", "From: Google ad", true],
+    ["400", "From: TikTok ad", true],
+    ["500", "From: ChatGPT", false],
+    ["199", "From: Meta ad, campaign not in the list", true],
+    ["999", "From: Other source, campaign not in the list", false],
+    // not an ad
+    ["000", "Not from an ad", false],
+    ["000800", "Not from an ad, saw GHS 800", false],
+    // digits not in the table
+    ["701", "From: Unknown source 7, Siteboard rounds", false],
+    ["142", "From: Meta ad, unknown campaign 42", true],
+    ["001", "From: No source, Siteboard rounds", false],
+    // wrong lengths, and texts that aren't codes
+    ["1", "Ref: 1", false],
+    ["10180", "Ref: 10180", false],
+    ["10180000", "Ref: 10180000", false],
+    ["the blue room", "Ref: the blue room", false],
+    ["constructor-x", "Ref: constructor-x", false],
+    ["-", "Ref: -", false],
+    // older texts
+    ["meta-siteboard-rounds", "From: Meta ad, Siteboard rounds", true],
+    ["meta-xmas", "From: Meta ad, Xmas", true],
+    ["ig-siteboard-loop", "From: Instagram ad, Siteboard loop", true],
+    ["chatgpt.com", "From: ChatGPT", false],
+    ["meta-jan.p800", "From: Meta ad, Jan, saw GHS 800", true],
+    ["p700", "Not from an ad, saw GHS 700", false],
+  ])("%s → %s", (ref, label, ad) => {
+    expect(refMeaning(ref)).toEqual({ label, ad });
   });
 });

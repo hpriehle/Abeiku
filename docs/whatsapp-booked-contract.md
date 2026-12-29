@@ -5,8 +5,8 @@
 right. This page only says how Abeiku uses it.
 
 A guest writes to Aracuya's WhatsApp from the site (the prefilled message, with a `Ref:` line
-when they came from an ad). The manager agrees the stay in the chat, takes the money, and taps
-**Mark as booked** in the Abeiku inbox. Abeiku then calls the endpoint **once**; the site
+that says where they came from). The manager agrees the stay in the chat, takes the money, and
+taps **Mark as booked** in the Abeiku inbox. Abeiku then calls the endpoint **once**; the site
 closes the nights on the calendar and sends the Meta Purchase. A message alone is never a
 Purchase. Abeiku writes no booking itself.
 
@@ -35,7 +35,7 @@ sent. Only sessions of the Aracuya hotel can use it; no other hotel's guests are
   "guests": 3,
   "amount": 2700,
   "currency": "GHS",
-  "site_ref": "meta-siteboard-rounds",
+  "site_ref": "101800",
   "booked_at": "2026-12-23T10:00:00.000Z"
 }
 ```
@@ -49,14 +49,32 @@ sent. Only sessions of the Aracuya hotel can use it; no other hotel's guests are
 - `room`: `1`, `2` or `3` (the form shows "1 Room", "2 Rooms", "Entire House").
 - `guests`: 1 to 20, always sent. `amount`: always sent, above 0, a number.
 - `currency`: always `"GHS"` for now (the inbox offers cedis only).
-- `site_ref`: the message's `Ref:` line, or `null` when the thread has no site message or the
-  guest came without an ad. The manager can mark any thread of the hotel.
+- `site_ref`: the message's `Ref:` line exactly as written (the code, never its meaning), or
+  `null` when the thread has no site message or the message has no `Ref:` line.
+  The manager can mark any thread of the hotel.
 - `booked_at`: when the manager confirmed. New on every attempt.
 - Not sent: `paid_by`, `test`.
 
 Abeiku checks the site's limits before sending (check-in today or later, 30 nights at most,
 guests 1 to 20, amount above 0) and shows its own sentence. Abeiku never retries by itself:
 only the manager's **Try again** sends the request again, with the same `booking_ref`.
+
+## What the `Ref:` code means
+
+Digits only, for example `101800` = "Meta ad, Siteboard rounds, saw GHS 800":
+
+| Digits | Meaning |
+|---|---|
+| 1st | Source: `0` none, `1` Meta, `2` Instagram, `3` Google, `4` TikTok, `5` ChatGPT, `9` any other |
+| 2nd and 3rd | Campaign: `00` none, `01` Siteboard rounds, `02` Siteboard loop, `99` not in the list |
+| then 3 or 4, optional | The 1 Room price the guest was shown, in cedis |
+
+The inbox shows the meaning under every guest message with a `Ref:` line and in the Mark as
+booked strip (`refMeaning` in `src/lib/whatsapp/site-ref.ts`). Older texts such as
+`meta-siteboard-rounds` and `meta-jan.p800` are read too; anything else is shown as written.
+
+**To add a campaign:** one line in `REF_CAMPAIGNS` there and one in aracuya.com's own table
+(its `src/lib/booking/ref-code.ts`). Until both have it, the inbox says "unknown campaign 03".
 
 ## What Abeiku reads of the answer
 

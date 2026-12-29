@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/admin/api-client";
-import { BOOKED_CURRENCIES, SITE_ROOMS, type SiteMessage } from "@/lib/whatsapp/site-ref";
+import { BOOKED_CURRENCIES, SITE_ROOMS, refMeaning, type SiteMessage } from "@/lib/whatsapp/site-ref";
 import { ErrorNotice, useAdminAction } from "../../useAdminAction";
 
 type Booked = { check_in: string; check_out: string; room: string; amount: number; currency: string };
@@ -78,7 +78,8 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
     if (r.data.status === "taken") setStep("form");
   }
 
-  const siteFacts = site && [stay(site.checkIn, site.checkOut), site.room, site.siteRef ? `Ad: ${site.siteRef}` : null].filter(Boolean);
+  const ref = site?.siteRef ? refMeaning(site.siteRef) : null;
+  const siteFacts = site && [stay(site.checkIn, site.checkOut), site.room, ref?.label].filter(Boolean);
 
   return (
     <div className="shrink-0 max-h-[60%] overflow-y-auto px-4 py-2 border-b border-gray-100 bg-gray-50 text-xs text-gray-700 space-y-2">
@@ -207,7 +208,7 @@ export function BookedPanel({ conversationId }: { conversationId: string }) {
             {form.guests === "1" ? "guest" : "guests"}, paid <strong>{money(Number(form.amount), form.currency)}</strong>?
           </p>
           <p>
-            This closes these nights on aracuya.com{site?.siteRef ? " and counts the booking for the ad it came from" : ""}.
+            This closes these nights on aracuya.com{ref?.ad ? " and counts the booking for the ad it came from" : ""}.
           </p>
           <div className="flex justify-end gap-2">
             <button
