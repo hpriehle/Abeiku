@@ -10,6 +10,7 @@ import { ErrorNotice } from "../useAdminAction";
 interface RoomFormModalProps {
   room?: HotelRoom | null;
   currency: string;
+  ownSite: string | null;
   groups: HotelRoom[]; // available group-type rooms for assignment
   onClose: () => void;
   onSaved: () => void;
@@ -102,7 +103,7 @@ function ImageUploadArea({
   );
 }
 
-export function RoomFormModal({ room, currency, groups, onClose, onSaved }: RoomFormModalProps) {
+export function RoomFormModal({ room, currency, ownSite, groups, onClose, onSaved }: RoomFormModalProps) {
   const isEdit = !!room;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -238,6 +239,7 @@ export function RoomFormModal({ room, currency, groups, onClose, onSaved }: Room
     }
   }
 
+  const otherTiers = (room?.pricing_tiers ?? []).filter((t) => t !== basePriceTier(room?.pricing_tiers));
   const isGroup = form.room_type === "group";
   const isIndividual = form.room_type === "individual";
 
@@ -376,7 +378,7 @@ export function RoomFormModal({ room, currency, groups, onClose, onSaved }: Room
 
           <div>
             <label htmlFor="roomformmo-price" className="admin-label">
-              Price per Night ({currency})
+              {otherTiers.length > 0 ? `${basePriceTier(room?.pricing_tiers)?.label}: ` : ""}Price per Night ({currency})
             </label>
             <input
               id="roomformmo-price"
@@ -388,6 +390,12 @@ export function RoomFormModal({ room, currency, groups, onClose, onSaved }: Room
               required
               className="admin-input"
             />
+            {otherTiers.length > 0 && (
+              <p className="admin-hint">
+                Stays the same: {otherTiers.map((t) => `${t.label} ${currency} ${t.price.toLocaleString("en-US")}`).join(", ")}
+              </p>
+            )}
+            {ownSite && <p className="admin-hint">This does not change the price on {ownSite}.</p>}
           </div>
 
           <div>

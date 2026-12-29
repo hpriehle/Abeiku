@@ -9,7 +9,33 @@ import { useAdminAction, ErrorNotice } from "../useAdminAction";
 
 interface RoomTableProps {
   initialRooms: HotelRoom[];
+  hiddenRooms: HotelRoom[];
   currency: string;
+  /** The hotel's own booking website, which keeps its own prices; null if it has none. */
+  ownSite: string | null;
+}
+
+function PriceTiers({ room, currency }: { room: HotelRoom; currency: string }) {
+  if (!room.pricing_tiers?.length) return <p className="text-sm text-gray-600">No price set</p>;
+  return (
+    <dl className="text-sm space-y-1">
+      {[...room.pricing_tiers].sort((a, b) => a.rooms - b.rooms).map((t) => (
+        <div key={`${t.rooms}-${t.label}`} className="flex justify-between gap-6">
+          <dt className="text-gray-700">{t.label}</dt>
+          <dd className="font-medium text-gray-900 whitespace-nowrap">
+            {currency} {t.price.toLocaleString("en-US")} <span className="font-normal text-gray-600">/ night</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Occupancy is per room: a listing sold as up to 3 rooms sleeps 3 times as many. */
+function guestsLabel(room: HotelRoom): string {
+  const most = Math.max(1, ...(room.pricing_tiers ?? []).map((t) => t.rooms));
+  const guests = room.occupancy * most;
+  return `Up to ${guests} ${guests === 1 ? "guest" : "guests"}${most > 1 ? ` (${room.occupancy} per room)` : ""}`;
 }
 
 function RoomTypeBadge({ roomType }: { roomType: string }) {
@@ -30,7 +56,7 @@ function RoomTypeBadge({ roomType }: { roomType: string }) {
   return null; // standard rooms don't need a badge
 }
 
-export function RoomTable({ initialRooms, currency }: RoomTableProps) {
+export function RoomTable({ initialRooms, hiddenRooms, currency, ownSite }: RoomTableProps) {
   const router = useRouter();
   const [rooms, setRooms] = useState(initialRooms);
   const [showModal, setShowModal] = useState(false);
@@ -152,6 +178,13 @@ export function RoomTable({ initialRooms, currency }: RoomTableProps) {
 
       <ErrorNotice message={error} onDismiss={() => setError(null)} className="mb-4" />
 
+      {ownSite && (
+        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          These are the prices saved in Abeiku. {ownSite} keeps its own prices: changing a room or price here does not
+          change what guests see or pay there.
+        </p>
+      )}
+
       {rooms.length === 0 ? (
         <div className="admin-card py-12 text-center">
           <p className="text-gray-500 text-sm">No rooms configured yet.</p>
@@ -163,128 +196,134 @@ export function RoomTable({ initialRooms, currency }: RoomTableProps) {
           </button>
         </div>
       ) : (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-gray-100 bg-gray-50/50">
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3 w-10"></th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Name</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Type</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Bed Type</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Occupancy</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Price/Night</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Amenities</th>
-                <th className="text-right text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {organizedRooms.map(({ room, indent }) => {
-                const originalIndex = rooms.findIndex(r => r.id === room.id);
-                const memberCount = room.room_type === "group"
-                  ? rooms.filter(r => r.group_id === room.id).length
-                  : 0;
+        <ul className="bg-white rounded-xl shadow-sm border border-gray-200 divide-y divide-gray-100">
+          {organizedRooms.map(({ room, indent }) => {
+            const originalIndex = rooms.findIndex(r => r.id === room.id);
+            const memberCount = room.room_type === "group"
+              ? rooms.filter(r => r.group_id === room.id).length
+              : 0;
+            const facts = [
+              guestsLabel(room),
+              room.room_type !== "group" && room.total_rooms > 1 && `${room.total_rooms} rooms`,
+              room.bed_type && `${room.bed_type} bed`,
+              room.size,
+              room.amenities?.length > 0 && `${room.amenities.length} amenities`,
+            ].filter(Boolean).join(" · ");
 
-                return (
-                  <tr
-                    key={room.id}
-                    className={`border-b border-gray-50 hover:bg-gray-50/50 transition-colors ${
-                      indent ? "bg-gray-50/30" : ""
-                    }`}
+            return (
+              <li
+                key={room.id}
+                className={`p-4 sm:p-5 flex flex-col md:flex-row gap-4 ${indent ? "bg-gray-50/50 md:pl-12" : ""}`}
+              >
+                {room.images?.hero ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- photos live on the hotel's own site or storage
+                  <img
+                    src={room.images.hero}
+                    alt={room.name}
+                    className="w-full h-44 md:w-40 md:h-28 object-cover rounded-lg bg-gray-100 shrink-0"
+                  />
+                ) : (
+                  <div className="w-full h-20 md:w-40 md:h-28 rounded-lg bg-gray-100 text-xs text-gray-600 flex items-center justify-center shrink-0">
+                    No photo
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-medium text-gray-900">{room.name}</h2>
+                    <RoomTypeBadge roomType={room.room_type} />
+                  </div>
+                  {room.tagline && <p className="text-sm text-gray-600">{room.tagline}</p>}
+                  <p className="text-sm text-gray-700 mt-1">{facts}</p>
+                  {memberCount > 0 && (
+                    <p className="text-xs text-purple-700 mt-1">
+                      {memberCount} room{memberCount !== 1 ? "s" : ""} in group
+                    </p>
+                  )}
+                </div>
+
+                <div className="md:w-60 shrink-0">
+                  <PriceTiers room={room} currency={currency} />
+                </div>
+
+                <div className="flex md:flex-col items-center md:items-end gap-4 md:gap-2 md:w-20 shrink-0">
+                  <button
+                    onClick={() => handleEdit(room)}
+                    className="text-sm text-[#2D4A3E] hover:underline font-medium"
                   >
-                    <td className="px-4 py-4">
-                      <div className="flex flex-col gap-0.5">
-                        <button
-                          onClick={() => handleMove(originalIndex, "up")}
-                          disabled={originalIndex === 0 || busy}
-                          aria-label={`Move ${room.name} up`}
-                          className="text-gray-500 hover:text-gray-700 disabled:opacity-20 text-xs leading-none"
-                          title="Move up"
-                        >
-                          &#x25B2;
-                        </button>
-                        <button
-                          onClick={() => handleMove(originalIndex, "down")}
-                          disabled={originalIndex === rooms.length - 1 || busy}
-                          aria-label={`Move ${room.name} down`}
-                          className="text-gray-500 hover:text-gray-700 disabled:opacity-20 text-xs leading-none"
-                          title="Move down"
-                        >
-                          &#x25BC;
-                        </button>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className={`${indent ? "pl-6" : ""}`}>
-                        <div className="text-sm font-medium text-gray-900">
-                          {indent && <span className="text-gray-500 mr-1" aria-hidden="true">&#x2514;</span>}
-                          {room.name}
-                        </div>
-                        {room.tagline && <div className="text-xs text-gray-500">{room.tagline}</div>}
-                        {room.room_type === "group" && memberCount > 0 && (
-                          <div className="text-xs text-purple-600 mt-0.5">
-                            {memberCount} room{memberCount !== 1 ? "s" : ""} in group
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <RoomTypeBadge roomType={room.room_type} />
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{room.bed_type || "---"}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{room.occupancy}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">
-                      {room.pricing_tiers?.[0]?.price
-                        ? `${currency} ${room.pricing_tiers[0].price}`
-                        : "---"}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-500">{room.amenities?.length || 0}</td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => handleEdit(room)}
-                          className="text-sm text-[#2D4A3E] hover:underline font-medium"
-                        >
-                          Edit
-                        </button>
-                        {deleteConfirm === room.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleDelete(room.id)}
-                              disabled={busy}
-                              className="text-sm text-red-700 hover:underline font-medium disabled:text-gray-600 disabled:no-underline"
-                            >
-                              {pending === `delete:${room.id}` ? "Deleting..." : "Confirm"}
-                            </button>
-                            <button
-                              onClick={() => setDeleteConfirm(null)}
-                              disabled={busy}
-                              className="text-sm text-gray-500 hover:underline"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setDeleteConfirm(room.id)}
-                            className="text-sm text-red-600 hover:underline font-medium"
-                          >
-                            Delete
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    Edit
+                  </button>
+                  {deleteConfirm === room.id ? (
+                    <>
+                      <button
+                        onClick={() => handleDelete(room.id)}
+                        disabled={busy}
+                        className="text-sm text-red-700 hover:underline font-medium disabled:text-gray-600 disabled:no-underline"
+                      >
+                        {pending === `delete:${room.id}` ? "Deleting..." : "Confirm"}
+                      </button>
+                      <button
+                        onClick={() => setDeleteConfirm(null)}
+                        disabled={busy}
+                        className="text-sm text-gray-500 hover:underline"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => setDeleteConfirm(room.id)}
+                      className="text-sm text-red-600 hover:underline font-medium"
+                    >
+                      Delete
+                    </button>
+                  )}
+                  {rooms.length > 1 && (
+                    <div className="flex gap-3">
+                      <button
+                        onClick={() => handleMove(originalIndex, "up")}
+                        disabled={originalIndex === 0 || busy}
+                        aria-label={`Move ${room.name} up`}
+                        className="text-gray-500 hover:text-gray-700 disabled:opacity-20 text-xs"
+                        title="Move up"
+                      >
+                        &#x25B2;
+                      </button>
+                      <button
+                        onClick={() => handleMove(originalIndex, "down")}
+                        disabled={originalIndex === rooms.length - 1 || busy}
+                        aria-label={`Move ${room.name} down`}
+                        className="text-gray-500 hover:text-gray-700 disabled:opacity-20 text-xs"
+                        title="Move down"
+                      >
+                        &#x25BC;
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {hiddenRooms.length > 0 && (
+        <details className="mt-6 text-sm text-gray-700">
+          <summary className="cursor-pointer font-medium py-2">Hidden rooms ({hiddenRooms.length})</summary>
+          <p className="mb-2">Not for sale: guests don&apos;t see these. They are kept because old bookings may point to them.</p>
+          <ul className="list-disc pl-5 space-y-1">
+            {hiddenRooms.map((r) => (
+              <li key={r.id}>{r.name}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {showModal && (
         <RoomFormModal
           room={editRoom}
           currency={currency}
+          ownSite={ownSite}
           groups={groupRooms}
           onClose={() => { setShowModal(false); setEditRoom(null); }}
           onSaved={handleSaved}

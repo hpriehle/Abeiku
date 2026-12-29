@@ -10,7 +10,7 @@ import {
 } from "./commission";
 import type { ReferralBookingRow } from "./booking-report";
 import type { Influencer } from "@/lib/db/influencers";
-import { getHotelById } from "@/lib/db";
+import { NO_CLICKS, type ClickSummary } from "./click-stats";
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://abeiku.com").replace(/\/$/, "");
 
@@ -126,11 +126,18 @@ export interface PartnerView {
   commission_value: number;
   password_set: boolean;
   created_at: string;
+  /** Visits to the link by people (not bots or link previews). */
+  clicks: ClickSummary;
   bookings: number;
   totals: Totals;
 }
 
-export function buildAdminView(partners: Influencer[], bookings: ReferralBookingRow[], siteUrl: string | null) {
+export function buildAdminView(
+  partners: Influencer[],
+  bookings: ReferralBookingRow[],
+  siteUrl: string | null,
+  clicks: Map<string, ClickSummary>
+) {
   const today = todayInGhana();
   const names = new Map(partners.map((p) => [p.id, p.name]));
   const byPartner = new Map<string, ReferralBookingRow[]>();
@@ -158,6 +165,7 @@ export function buildAdminView(partners: Influencer[], bookings: ReferralBooking
       commission_value: Number(p.commission_value),
       password_set: Boolean(p.password_hash),
       created_at: p.created_at,
+      clicks: clicks.get(p.id) ?? NO_CLICKS,
       bookings: rows.length,
       totals: totalsFor(rows.map((r) => ({ ...r, commission_amount: Number(r.commission_amount) })), today),
     };
@@ -170,10 +178,4 @@ export function buildAdminView(partners: Influencer[], bookings: ReferralBooking
       bookingView(b, b.influencer_id ? names.get(b.influencer_id) ?? null : null, today)
     ),
   };
-}
-
-/** Partner site of the admin's hotel (the admin session has the hotel id, not the slug). */
-export async function adminSiteUrl(hotelId: string): Promise<string | null> {
-  const hotel = await getHotelById(hotelId);
-  return hotel ? partnerSiteUrl(hotel.slug) : null;
 }

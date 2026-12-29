@@ -4,11 +4,11 @@ import { getSession } from "@/lib/admin/auth";
 import {
   createInfluencer,
   listInfluencersForHotel,
-  listBookingsForHotel,
   getInfluencerBySlug,
   getInfluencerByEmail,
   getInfluencerByWhatsapp,
 } from "@/lib/db/influencers";
+import { loadPartnerAdminView } from "@/lib/db/partner-admin-view";
 import { codeFromName, dedupeCode, normalizeEmail, normalizeWhatsapp } from "@/lib/partner/codes";
 import {
   PARTNER_TYPES,
@@ -18,17 +18,13 @@ import {
   type CommissionKind,
   type PartnerType,
 } from "@/lib/partner/commission";
-import { adminSiteUrl, buildAdminView, setupUrl } from "@/lib/partner/views";
+import { setupUrl } from "@/lib/partner/views";
 
 export async function GET() {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const [partners, bookings] = await Promise.all([
-    listInfluencersForHotel(session.hotelId),
-    listBookingsForHotel(session.hotelId),
-  ]);
-  return NextResponse.json(buildAdminView(partners, bookings, await adminSiteUrl(session.hotelId)));
+  return NextResponse.json(await loadPartnerAdminView(session.hotelId));
 }
 
 // Creates a partner. Sends no email: returns the setup link for the admin to copy.
