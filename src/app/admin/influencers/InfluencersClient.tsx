@@ -198,7 +198,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
           </div>
         ) : (
           <>
-            <ul className="md:hidden divide-y divide-gray-200">
+            <ul className="xl:hidden divide-y divide-gray-200">
               {partners.map((p) => (
                 <li key={p.id} className="p-4 space-y-2">
                   <PartnerIdentity p={p} />
@@ -208,7 +208,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                     <Amount label="Last 30 days" value={String(p.clicks.last_30_days)} />
                     <Amount label="Last click" value={formatDate(p.clicks.last_click_at)} />
                   </dl>
-                  <dl className="grid grid-cols-4 gap-2 text-sm">
+                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
                     <Amount label="Bookings" value={String(p.bookings)} />
                     <Amount label="Pending" value={formatMoney(p.totals.pending, p.currency)} />
                     <Amount label="Owed" value={formatMoney(p.totals.owed, p.currency)} strong />
@@ -221,7 +221,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                 </li>
               ))}
             </ul>
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden xl:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>
@@ -229,10 +229,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                     <th className={`${TH} text-left`}>Rule</th>
                     <th className={`${TH} text-right`}>Clicks</th>
                     <th className={`${TH} text-right`}>Bookings</th>
-                    <th className={`${TH} text-right`}>Pending</th>
-                    <th className={`${TH} text-right`}>Owed</th>
-                    <th className={`${TH} text-right`}>Paid</th>
-                    <th className={`${TH} text-left`}>Account</th>
+                    <th className={`${TH} text-right`}>Commission</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -241,6 +238,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                       <td className="px-4 py-3 min-w-56">
                         <PartnerIdentity p={p} />
                         <CopyLinkButton link={p.link} />
+                        <AccountCell p={p} onNewLink={newSetupLink} />
                       </td>
                       <td className="px-4 py-3 text-gray-800 min-w-32">
                         {ruleLabel(p.commission_kind, p.commission_value, p.currency)}
@@ -254,16 +252,9 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                       </td>
                       <td className="px-4 py-3 text-right text-gray-800">{p.bookings}</td>
                       <td className="px-4 py-3 text-right text-gray-800 whitespace-nowrap">
-                        {formatMoney(p.totals.pending, p.currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-semibold text-gray-900 whitespace-nowrap">
-                        {formatMoney(p.totals.owed, p.currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-gray-800 whitespace-nowrap">
-                        {formatMoney(p.totals.paid, p.currency)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <AccountCell p={p} onNewLink={newSetupLink} />
+                        <div className="font-semibold text-gray-900">Owed {formatMoney(p.totals.owed, p.currency)}</div>
+                        <div>Pending {formatMoney(p.totals.pending, p.currency)}</div>
+                        <div>Paid {formatMoney(p.totals.paid, p.currency)}</div>
                       </td>
                     </tr>
                   ))}
@@ -315,14 +306,14 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
           </div>
         ) : (
           <>
-            <ul className="md:hidden divide-y divide-gray-200">
+            <ul className="xl:hidden divide-y divide-gray-200">
               {visibleBookings.map((b) => (
                 <li key={b.id} className="p-4">
                   <BookingCard b={b} onChange={refresh} onError={setError} />
                 </li>
               ))}
             </ul>
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden xl:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>

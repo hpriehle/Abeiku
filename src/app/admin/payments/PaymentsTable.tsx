@@ -55,7 +55,7 @@ export function PaymentsTable({ payments, viaAbeiku }: { payments: HotelPayment[
 
   return (
     <>
-      <ul className="lg:hidden divide-y divide-gray-100">
+      <ul className="xl:hidden divide-y divide-gray-100">
         {payments.map((p) => (
           <li key={p.id} className="p-4 text-sm">
             <div className="flex items-start justify-between gap-3">
@@ -79,7 +79,7 @@ export function PaymentsTable({ payments, viaAbeiku }: { payments: HotelPayment[
           </li>
         ))}
       </ul>
-      <div className="hidden lg:block overflow-x-auto">
+      <div className="hidden xl:block overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-gray-500 uppercase tracking-wider">

@@ -8,10 +8,10 @@ import { PaymentsTable } from "./PaymentsTable";
 function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub?: string; icon: LucideIcon }) {
   return (
     <div className="admin-card">
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <p className="text-sm text-gray-500">{label}</p>
-          <p className="text-2xl font-bold mt-1 text-gray-900">{value}</p>
+          <p className="text-xl sm:text-2xl font-bold mt-1 text-gray-900 break-words">{value}</p>
           {sub && <p className="text-xs text-gray-500 mt-1">{sub}</p>}
         </div>
         <Icon className="size-6 text-[#2D4A3E] shrink-0" aria-hidden="true" />
@@ -43,7 +43,7 @@ export default async function PaymentsPage() {
     ? "Mobile Money"
     : hotel.paystack_subaccount_code
       ? "Bank Account"
-      : "Not configured";
+      : "Not set up";
 
   return (
     <div className="admin-page">
