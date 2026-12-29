@@ -14,6 +14,7 @@ export default async function WhatsAppSettingsPage() {
   if (!hotel) redirect("/admin/login");
 
   const connected = !!hotel.whatsapp_access_token;
+  const currentNumber = hotel.whatsapp_display_phone || `Phone ID ${hotel.whatsapp_phone_number_id}`;
 
   return (
     <div className="admin-page-narrow">
@@ -35,7 +36,7 @@ export default async function WhatsAppSettingsPage() {
               }`}
             />
             <span className={`text-sm ${connected ? "text-green-700" : "text-amber-700"}`}>
-              {connected ? `Connected - Phone ID: ${hotel.whatsapp_phone_number_id}` : "Not configured"}
+              {connected ? `Connected: ${currentNumber}` : "Not configured"}
             </span>
           </div>
         </div>
@@ -47,14 +48,17 @@ export default async function WhatsAppSettingsPage() {
             <div className="flex items-center gap-3 bg-green-50 border border-green-100 rounded-lg px-4 py-3 mb-4">
               <span className="inline-block w-3 h-3 rounded-full bg-green-500 shrink-0" />
               <div>
-                <p className="text-sm font-medium text-green-800">WhatsApp is connected</p>
+                <p className="text-sm font-medium text-green-800">WhatsApp is connected to {currentNumber}</p>
                 <p className="text-xs text-green-700">
                   Guest messages arrive in Communication → Inbox, where you reply.
                   {hotel.whatsapp_is_on_biz_app && " You can keep using the WhatsApp Business app on your phone too."}
                 </p>
+                <p className="text-xs text-green-700">Phone ID: {hotel.whatsapp_phone_number_id}</p>
               </div>
             </div>
           </div>
+
+          <EmbeddedSignup currentNumber={currentNumber} />
 
           <WhatsAppForm connected={connected} />
         </div>
