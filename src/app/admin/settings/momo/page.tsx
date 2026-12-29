@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getSession } from "@/lib/admin/auth";
 import { getHotelById } from "@/lib/db";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { MoMoVerificationWizard } from "./MoMoForm";
 
 export default async function MoMoSettingsPage() {
@@ -10,6 +11,7 @@ export default async function MoMoSettingsPage() {
 
   const hotel = await getHotelById(session.hotelId);
   if (!hotel) redirect("/admin/login");
+  if (!isBookingBotEnabled(hotel)) redirect("/admin/settings");
 
   const feeLabel =
     hotel.fee_type && hotel.fee_value != null

@@ -1,4 +1,5 @@
 import { Cormorant_Garamond, Inter } from "next/font/google";
+import { getHotelBySlug } from "@/lib/db";
 import { CurrencyProvider } from "../components/CurrencyContext";
 import "./widget.css";
 
@@ -19,14 +20,17 @@ export const metadata = {
   robots: "noindex, nofollow",
 };
 
-export default function WidgetLayout({
+export default async function WidgetLayout({
   children,
+  params,
 }: {
   children: React.ReactNode;
+  params: Promise<{ hotelSlug: string }>;
 }) {
+  const hotel = await getHotelBySlug((await params).hotelSlug);
   return (
     <div className={`${cormorant.variable} ${inter.variable}`}>
-      <CurrencyProvider>{children}</CurrencyProvider>
+      <CurrencyProvider baseCurrency={hotel?.currency as "USD" | "GHS" | undefined}>{children}</CurrencyProvider>
     </div>
   );
 }

@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { cn } from "../../components/cn";
 import { Calendar } from "../../components/Calendar";
 import { CurrencyProvider } from "../../components/CurrencyContext";
 import { CurrencyToggle } from "../../components/CurrencyToggle";
 import { HeightReporter } from "../../components/HeightReporter";
 import { useCurrency } from "../../components/CurrencyContext";
-import type { WidgetRoom, WidgetHotel } from "../../types";
+import type { WidgetRoom, WidgetHotel, WidgetPricingTier } from "../../types";
 
 interface EmbedClientProps {
   rooms: WidgetRoom[];
@@ -33,13 +33,6 @@ export function EmbedClient({ rooms, hotel }: EmbedClientProps) {
 
 // --- Helpers ---
 
-function toDateStr(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function formatDateDisplay(dateStr: string): string {
   if (!dateStr) return "";
   const date = new Date(dateStr + "T12:00:00");
@@ -57,6 +50,32 @@ function nightsBetween(checkIn: string, checkOut: string): number {
   return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
 }
 
+/** What a guest can pick: a number of rooms of one room type, at its price. */
+interface Option {
+  key: string;
+  room: WidgetRoom;
+  tier: WidgetPricingTier;
+  guests: number;
+}
+
+function optionName(room: WidgetRoom, tier: WidgetPricingTier): string {
+  return room.pricingTiers.length > 1 ? `${room.name} · ${tier.label}` : room.name;
+}
+
+/** Every price of every room, lowest first. */
+function bookingOptions(rooms: WidgetRoom[]): Option[] {
+  return rooms
+    .flatMap((room) =>
+      room.pricingTiers.map((tier) => ({
+        key: `${room.slug}:${tier.rooms}`,
+        room,
+        tier,
+        guests: room.roomType === "standard" ? room.occupancy * tier.rooms : room.occupancy,
+      }))
+    )
+    .sort((a, b) => a.tier.price - b.tier.price);
+}
+
 // --- Main Booking Flow ---
 
 function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel }) {
@@ -68,109 +87,77 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
   const [selectingField, setSelectingField] = useState<"checkIn" | "checkOut" | null>(null);
   const calendarOpen = selectingField !== null;
   const [guests, setGuests] = useState(2);
-  const [selectedSlugs, setSelectedSlugs] = useState<Set<string>>(new Set());
-  const [availabilityByRoom, setAvailabilityByRoom] = useState<Record<string, Set<string>>>({});
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [checked, setChecked] = useState<{ dates: string; taken: Set<string> } | null>(null);
+  /** Options without enough free rooms on the chosen dates; null while checking. */
+  const takenKeys = checked?.dates === `${checkIn}/${checkOut}` ? checked.taken : null;
+
+  const options = useMemo(() => bookingOptions(rooms), [rooms]);
 
   const maxGuests = useMemo(
-    () => Math.max(...rooms.map((r) => r.occupancy)),
-    [rooms]
+    () => Math.max(...options.map((o) => o.guests), ...rooms.map((r) => r.occupancy)),
+    [options, rooms]
   );
 
   const nights = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
 
-  const selectedRooms = rooms.filter((r) => selectedSlugs.has(r.slug));
+  const selected = options.filter((o) => selectedKeys.has(o.key));
+  const selectedRoomCount = selected.reduce((sum, o) => sum + o.tier.rooms, 0);
   const totalPrice = nights > 0
-    ? selectedRooms.reduce((sum, r) => sum + (r.pricingTiers[0]?.price ?? 0) * nights, 0)
+    ? selected.reduce((sum, o) => sum + o.tier.price * nights, 0)
     : 0;
 
-  // Pre-fetch availability for next 90 days on mount
+  // Which options are taken on the chosen dates
   useEffect(() => {
-    const today = new Date();
-    const start = toDateStr(today);
-    const end = toDateStr(new Date(today.getTime() + 90 * 24 * 60 * 60 * 1000));
-
-    const fetchAll = async () => {
-      const results: Record<string, Set<string>> = {};
-      await Promise.all(
-        rooms.map(async (room) => {
-          try {
-            const params = new URLSearchParams({ start, end, roomSlug: room.slug });
-            const res = await fetch(`/api/widget/${hotel.slug}/availability?${params}`);
-            const data = await res.json();
-            results[room.slug] = new Set(data.bookedDates ?? []);
-          } catch {
-            results[room.slug] = new Set();
-          }
-        })
-      );
-      setAvailabilityByRoom(results);
+    if (!checkIn || !checkOut) return;
+    let cancelled = false;
+    Promise.all(
+      options.map(async ({ key, room, tier }) => {
+        try {
+          const params = new URLSearchParams({ start: checkIn, end: checkOut, roomSlug: room.slug, rooms: String(tier.rooms) });
+          const res = await fetch(`/api/widget/${hotel.slug}/availability?${params}`);
+          const booked: string[] = (await res.json()).bookedDates ?? [];
+          // The answer covers whole stays, also nights outside the chosen dates.
+          return booked.some((d) => d >= checkIn && d < checkOut) ? key : null;
+        } catch {
+          return null;
+        }
+      })
+    ).then((keys) => {
+      if (!cancelled) setChecked({ dates: `${checkIn}/${checkOut}`, taken: new Set(keys.filter((k) => k !== null)) });
+    });
+    return () => {
+      cancelled = true;
     };
-
-    fetchAll();
-  }, [hotel.slug, rooms]);
-
-  // Check if a room is available for the selected date range
-  const isRoomAvailable = useCallback(
-    (roomSlug: string): boolean => {
-      const booked = availabilityByRoom[roomSlug];
-      if (!booked || booked.size === 0) return true;
-      // Check if any date in the range is booked
-      const current = new Date(checkIn + "T12:00:00");
-      const end = new Date(checkOut + "T12:00:00");
-      while (current < end) {
-        const y = current.getFullYear();
-        const m = String(current.getMonth() + 1).padStart(2, "0");
-        const d = String(current.getDate()).padStart(2, "0");
-        if (booked.has(`${y}-${m}-${d}`)) return false;
-        current.setDate(current.getDate() + 1);
-      }
-      return true;
-    },
-    [availabilityByRoom, checkIn, checkOut]
-  );
-
-  // Sort rooms by price
-  const sortedRooms = useMemo(() => {
-    return [...rooms].sort((a, b) =>
-      (a.pricingTiers[0]?.price ?? 0) - (b.pricingTiers[0]?.price ?? 0)
-    );
-  }, [rooms]);
+  }, [hotel.slug, options, checkIn, checkOut]);
 
   const individualRooms = useMemo(() => rooms.filter((r) => r.roomType !== "group"), [rooms]);
   const groupRoom = useMemo(() => rooms.find((r) => r.roomType === "group"), [rooms]);
 
-  // Room selection with group/individual mutual exclusivity
-  function toggleRoom(room: WidgetRoom) {
-    setSelectedSlugs((prev) => {
-      if (room.roomType === "group") {
-        // Clicking group room: toggle it, clear individuals
-        return prev.has(room.slug) ? new Set() : new Set([room.slug]);
-      }
-      // Clicking individual room: clear any group selection
-      const next = new Set(Array.from(prev).filter((s) => {
-        const r = rooms.find((rm) => rm.slug === s);
-        return r && r.roomType !== "group";
-      }));
-      if (next.has(room.slug)) {
-        next.delete(room.slug);
-      } else {
-        next.add(room.slug);
-      }
+  // Room selection: one price per room type, and the group room excludes the individual rooms
+  function toggleOption(option: Option) {
+    setSelectedKeys((prev) => {
+      if (prev.has(option.key)) return new Set(Array.from(prev).filter((k) => k !== option.key));
+      if (option.room.roomType === "group") return new Set([option.key]);
+      const next = options.filter(
+        (o) => prev.has(o.key) && o.room.roomType !== "group" && o.room.slug !== option.room.slug
+      );
+      next.push(option);
       // If all individual rooms selected, auto-switch to group room
-      if (groupRoom && individualRooms.every((r) => next.has(r.slug))) {
-        return new Set([groupRoom.slug]);
+      const groupOption = options.find((o) => o.room === groupRoom);
+      if (groupOption && individualRooms.every((r) => next.some((o) => o.room === r))) {
+        return new Set([groupOption.key]);
       }
-      return next;
+      return new Set(next.map((o) => o.key));
     });
   }
 
   // WhatsApp URL
   function getWhatsAppUrl(): string {
-    if (selectedRooms.length === 0) return "#";
+    if (selected.length === 0) return "#";
     let message = `Hello, I'd like to book at ${hotel.name} for ${guests} guest${guests > 1 ? "s" : ""}.`;
-    for (const room of selectedRooms) {
-      const tier = room.pricingTiers[0];
-      if (tier) message += `\n- ${room.name} (${formatPrice(tier.price)}/night)`;
+    for (const { room, tier } of selected) {
+      message += `\n- ${optionName(room, tier)} (${formatPrice(tier.price)}/night)`;
     }
     if (checkIn && checkOut) {
       message += `\nCheck-in: ${formatDateFull(checkIn)}`;
@@ -181,7 +168,7 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   }
 
-  const canBook = checkIn && checkOut && selectedSlugs.size > 0;
+  const canBook = checkIn && checkOut && selected.length > 0;
 
   return (
     <div className="rounded-lg border border-gray-light p-6 md:p-8">
@@ -202,7 +189,7 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
             } else {
               setCheckIn("");
               setCheckOut("");
-              setSelectedSlugs(new Set());
+              setSelectedKeys(new Set());
               setSelectingField("checkIn");
             }
           }}
@@ -249,7 +236,7 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
             initialSelectingCheckOut={selectingField === "checkOut"}
             onSelectCheckIn={(d) => {
               setCheckIn(d);
-              setSelectedSlugs(new Set());
+              setSelectedKeys(new Set());
               setSelectingField("checkOut");
             }}
             onSelectCheckOut={(d) => {
@@ -314,17 +301,17 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
           </div>
 
           <div className="mt-3 space-y-2">
-            {sortedRooms.map((room) => {
-              const tier = room.pricingTiers[0];
-              if (!tier) return null;
-              const available = isRoomAvailable(room.slug);
-              const isSelected = selectedSlugs.has(room.slug);
+            {options.map((option) => {
+              const { key, room, tier, guests: sleeps } = option;
+              const taken = takenKeys?.has(key) ?? false;
+              const available = takenKeys !== null && !taken;
+              const isSelected = selectedKeys.has(key);
               const total = tier.price * nights;
 
               return (
                 <button
-                  key={room.slug}
-                  onClick={() => available && toggleRoom(room)}
+                  key={key}
+                  onClick={() => available && toggleOption(option)}
                   disabled={!available}
                   className={cn(
                     "flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-all duration-200",
@@ -350,13 +337,13 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
                   {/* Room info */}
                   <div className="min-w-0 flex-1">
                     <div className="font-heading text-small font-light text-black">
-                      {room.name}
+                      {optionName(room, tier)}
                     </div>
                     <div className="mt-0.5 font-body text-xs text-gray">
-                      {room.occupancy} guest{room.occupancy > 1 ? "s" : ""}
+                      {sleeps} guest{sleeps > 1 ? "s" : ""}
                       {room.bedType && ` · ${room.bedType}`}
                     </div>
-                    {!available && (
+                    {taken && (
                       <div className="mt-1 font-body text-xs text-red-500">Unavailable for these dates</div>
                     )}
                   </div>
@@ -379,10 +366,10 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
           </div>
 
           {/* Combined total */}
-          {selectedSlugs.size > 0 && nights > 0 && (
+          {selected.length > 0 && nights > 0 && (
             <div className="mt-3 flex items-center justify-between rounded bg-green/5 px-3 py-2">
               <span className="font-body text-xs text-gray">
-                {selectedSlugs.size} room{selectedSlugs.size > 1 ? "s" : ""} · {nights} night{nights > 1 ? "s" : ""}
+                {selectedRoomCount} room{selectedRoomCount > 1 ? "s" : ""} · {nights} night{nights > 1 ? "s" : ""}
               </span>
               <span className="font-heading text-body font-medium text-green">
                 {formatPrice(totalPrice)}
@@ -428,9 +415,9 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
           Online booking isn&apos;t available here. To book, please contact {hotel.name} directly.
         </p>
       )}
-      {(selectedRooms.find((r) => r.airbnbUrl)?.airbnbUrl ?? rooms.find((r) => r.airbnbUrl)?.airbnbUrl) && (
+      {(selected.find((o) => o.room.airbnbUrl)?.room.airbnbUrl ?? rooms.find((r) => r.airbnbUrl)?.airbnbUrl) && (
         <a
-          href={(selectedRooms.find((r) => r.airbnbUrl)?.airbnbUrl ?? rooms.find((r) => r.airbnbUrl)?.airbnbUrl) || undefined}
+          href={(selected.find((o) => o.room.airbnbUrl)?.room.airbnbUrl ?? rooms.find((r) => r.airbnbUrl)?.airbnbUrl) || undefined}
           target="_blank"
           rel="noopener noreferrer"
           className="mt-3 inline-flex w-full items-center justify-center rounded border border-green px-8 py-2.5 font-body text-xs font-medium uppercase tracking-wide text-green transition-all duration-300 hover:bg-green hover:text-white"

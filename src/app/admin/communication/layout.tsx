@@ -8,6 +8,7 @@ import { CommunicationTabs } from "./CommunicationTabs";
 export default async function CommunicationLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
   if (!session) redirect("/admin/login");
-  if (!(await loadAdminFeatures(session)).communication) redirect("/admin/dashboard");
-  return <CommunicationTabs manager={session.role === MANAGER_ROLE}>{children}</CommunicationTabs>;
+  const features = await loadAdminFeatures(session);
+  if (!features.communication) redirect("/admin/dashboard");
+  return <CommunicationTabs botScreens={features.botScreens} manager={session.role === MANAGER_ROLE}>{children}</CommunicationTabs>;
 }

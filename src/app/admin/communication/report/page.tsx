@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getSession } from "@/lib/admin/auth";
 import { getChatStats } from "@/lib/db";
+import { loadAdminFeatures } from "@/lib/admin/features";
 import { FunnelChart } from "./FunnelChart";
 import { AIMetrics } from "./AIMetrics";
 
@@ -21,6 +22,8 @@ export default async function ReportPage({
   const session = await getSession();
   if (!session) redirect("/admin/login");
 
+  // AI and funnel numbers come from the booking bot only.
+  const { botScreens } = await loadAdminFeatures(session);
   const params = await searchParams;
   const period = params.period ?? "7d";
 
@@ -71,36 +74,42 @@ export default async function ReportPage({
           value={stats.activeConversations.toLocaleString()}
           sub={`in last ${period}`}
         />
-        <StatCard
-          icon={Bot}
-          label="AI Success Rate"
-          value={`${stats.aiSuccessRate}%`}
-          sub={`${stats.aiTotal} messages parsed`}
-        />
-        <StatCard
-          icon={TrendingUp}
-          label="Conversion Rate"
-          value={`${stats.conversionRate}%`}
-          sub={`${stats.bookedCount} bookings from ${stats.leadsCount} leads`}
-        />
+        {botScreens && (
+          <>
+            <StatCard
+              icon={Bot}
+              label="AI Success Rate"
+              value={`${stats.aiSuccessRate}%`}
+              sub={`${stats.aiTotal} messages parsed`}
+            />
+            <StatCard
+              icon={TrendingUp}
+              label="Conversion Rate"
+              value={`${stats.conversionRate}%`}
+              sub={`${stats.bookedCount} bookings from ${stats.leadsCount} leads`}
+            />
+          </>
+        )}
       </div>
 
       {/* Funnel + AI metrics */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        <div className="admin-card">
-          <h3 className="text-sm font-semibold text-gray-900 mb-4">Conversion Funnel</h3>
-          <FunnelChart funnel={stats.funnel} />
+      {botScreens && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+          <div className="admin-card">
+            <h3 className="text-sm font-semibold text-gray-900 mb-4">Conversion Funnel</h3>
+            <FunnelChart funnel={stats.funnel} />
+          </div>
+          <div className="admin-card">
+            <h3 className="text-sm font-semibold text-gray-900 mb-4">AI Effectiveness</h3>
+            <AIMetrics
+              intents={stats.aiIntents}
+              avgResponseMs={stats.aiAvgResponseMs}
+              successRate={stats.aiSuccessRate}
+              total={stats.aiTotal}
+            />
+          </div>
         </div>
-        <div className="admin-card">
-          <h3 className="text-sm font-semibold text-gray-900 mb-4">AI Effectiveness</h3>
-          <AIMetrics
-            intents={stats.aiIntents}
-            avgResponseMs={stats.aiAvgResponseMs}
-            successRate={stats.aiSuccessRate}
-            total={stats.aiTotal}
-          />
-        </div>
-      </div>
+      )}
 
       {/* Messages over time */}
       {stats.messagesPerDay.length > 0 && (

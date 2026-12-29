@@ -11,7 +11,16 @@ const tabs = [
   { href: "/admin/communication/templates", label: "Bot Messages" },
 ];
 
-export function CommunicationTabs({ children, manager = false }: { children: React.ReactNode; manager?: boolean }) {
+export function CommunicationTabs({
+  children,
+  manager = false,
+  botScreens,
+}: {
+  children: React.ReactNode;
+  manager?: boolean;
+  /** Bot Messages: only for a hotel with the WhatsApp booking bot on. */
+  botScreens: boolean;
+}) {
   const pathname = usePathname();
 
   return (
@@ -24,7 +33,7 @@ export function CommunicationTabs({ children, manager = false }: { children: Rea
       <div className="border-b border-gray-200 mb-6">
         <nav className="flex gap-6">
           {/* A manager only gets the tabs their login can open (the server enforces it). */}
-          {tabs.filter((tab) => !manager || managerAllowed(tab.href)).map((tab) => {
+          {tabs.filter((tab) => (!manager || managerAllowed(tab.href)) && (botScreens || tab.href !== "/admin/communication/templates")).map((tab) => {
             const isActive =
               pathname === tab.href ||
               (tab.href === "/admin/communication/inbox" && pathname === "/admin/communication");

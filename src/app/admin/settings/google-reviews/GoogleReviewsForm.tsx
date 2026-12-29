@@ -144,7 +144,7 @@ export function GoogleReviewsForm({ currentPlaceId, hotelName, hotelCity }: Goog
               {reviewLink}
             </a>
             <p className="text-xs text-gray-500 mt-1">
-              This link will be sent to guests after checkout via WhatsApp.
+              Abeiku does not send this link. Copy it and send it to your guests yourself.
             </p>
           </div>
 
@@ -171,7 +171,7 @@ export function GoogleReviewsForm({ currentPlaceId, hotelName, hotelCity }: Goog
         <div className="admin-card">
           <p className="text-sm text-gray-600 mb-4">
             Search for your hotel on Google to connect your Business Profile.
-            This enables automatic Google review links for guests after checkout.
+            Your Google rating and reviews then show on the Reviews page.
           </p>
 
           <form onSubmit={handleSearch} className="flex gap-2 mb-4">
@@ -248,19 +248,11 @@ export function GoogleReviewsForm({ currentPlaceId, hotelName, hotelCity }: Goog
         <ul className="text-sm text-gray-500 space-y-2">
           <li className="flex items-start gap-2">
             <span className="text-green-700 mt-0.5">&#10003;</span>
-            After checkout, guests receive a WhatsApp message with a Google review link
+            The Reviews page shows your Google rating and up to 5 of your Google reviews
           </li>
           <li className="flex items-start gap-2">
             <span className="text-green-700 mt-0.5">&#10003;</span>
-            One tap opens the Google review form for your hotel
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="text-green-700 mt-0.5">&#10003;</span>
-            All guests receive the same link — no filtering by rating
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="text-green-700 mt-0.5">&#10003;</span>
-            Track how many guests click the link from your reviews dashboard
+            The guest review link opens the Google review form for your hotel
           </li>
         </ul>
       </div>

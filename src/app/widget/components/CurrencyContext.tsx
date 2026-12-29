@@ -55,7 +55,7 @@ async function loadRate(): Promise<number | null> {
 }
 
 export function CurrencyProvider({
-  baseCurrency = "USD",
+  baseCurrency = "GHS",
   children,
 }: CurrencyProviderProps) {
   const [currency, setCurrency] = useState<Currency>(baseCurrency);
@@ -105,4 +105,9 @@ export function CurrencyProvider({
 
 export function useCurrency() {
   return useContext(CurrencyContext);
+}
+
+/** A price in the currency the guest picked, for server-rendered pages. */
+export function Price({ amount }: { amount: number }) {
+  return <>{useCurrency().formatPrice(amount)}</>;
 }

@@ -166,6 +166,7 @@ export default async function SettingsPage({
 
   if (!hotel) redirect("/admin/login");
 
+  const { botScreens } = adminFeatures(hotel, session.role);
   const waConnected = !!hotel.whatsapp_access_token;
   const googleConnected = !!oauthToken;
   const momoConnected = hotel.momo_phone_verified;
@@ -185,15 +186,6 @@ export default async function SettingsPage({
         <Link href="/admin/settings/account" className="admin-btn-secondary text-sm">
           Login email and password
         </Link>
-        {/* L3: platform admins and exempt hotels only */}
-        {adminFeatures(hotel, session.role).devTools && (
-        <a
-          href="/admin/onboarding"
-          className="px-4 py-2 border border-dashed border-orange-300 text-orange-700 rounded-lg text-xs font-medium hover:bg-orange-50 transition-colors"
-        >
-          Dev: Run Onboarding
-        </a>
-        )}
       </div>
 
       {calendarNotice && (
@@ -208,7 +200,7 @@ export default async function SettingsPage({
           <SettingsForm hotel={hotelView(hotel)} />
           <AlertEmailForm {...alertEmailOf(hotel as unknown as Record<string, unknown>)} />
           <AlertWhatsAppForm {...alertWhatsAppOf(hotel as unknown as Record<string, unknown>)} />
-          <NotificationSettings hotel={hotelView(hotel)} preferences={preferences} recentLog={recentLog} />
+          {botScreens && <NotificationSettings hotel={hotelView(hotel)} preferences={preferences} recentLog={recentLog} />}
         </div>
 
         {/* Right column: Connected Services */}
@@ -238,30 +230,6 @@ export default async function SettingsPage({
               href="/admin/settings/whatsapp"
             />
             <ServiceTile
-              logo={<GoogleCalendarLogo className="w-8 h-8" />}
-              name="Google Calendar"
-              tooltip="Sync bookings with Google Calendar automatically"
-              connected={googleConnected}
-              statusLabel={googleConnected ? "Connected" : "Not connected"}
-              href="/admin/settings/google"
-            />
-            <ServiceTile
-              logo={<MTNLogo className="w-8 h-8" />}
-              name="MTN Mobile Money"
-              tooltip="Receive guest payment disbursements via MoMo"
-              connected={momoConnected}
-              statusLabel={momoConnected ? "Verified" : hotel.momo_phone ? "Pending verification" : "Not configured"}
-              href="/admin/settings/momo"
-            />
-            <ServiceTile
-              logo={<CreditCard className="size-8 text-[#2D4A3E] shrink-0" aria-hidden="true" />}
-              name="Card Payments"
-              tooltip="Accept card payments from guests with automatic payouts"
-              connected={paystackConnected}
-              statusLabel={paystackConnected ? "Connected" : "Not configured"}
-              href="/admin/settings/paystack"
-            />
-            <ServiceTile
               logo={<GoogleBusinessLogo className="w-8 h-8" />}
               name="Google Reviews"
               tooltip="Connect your Google Business Profile for review management"
@@ -269,19 +237,47 @@ export default async function SettingsPage({
               statusLabel={googleReviewsConnected ? "Connected" : "Not configured"}
               href="/admin/settings/google-reviews"
             />
-            <ServiceTile
-              logo={
-                <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
-                  <path d="M20 18h-2V9.25L12 13 6 9.25V18H4V6h1.2l6.8 4.25L18.8 6H20v12z" fill="#EA4335"/>
-                  <rect x="2" y="4" width="20" height="16" rx="2" stroke="#EA4335" strokeWidth="1.2" fill="none"/>
-                </svg>
-              }
-              name="Gmail"
-              tooltip="Send booking confirmations and receipts via Gmail"
-              connected={false}
-              statusLabel="Not configured"
-              comingSoon
-            />
+            {botScreens && (
+              <>
+                <ServiceTile
+                  logo={<GoogleCalendarLogo className="w-8 h-8" />}
+                  name="Google Calendar"
+                  tooltip="Sync bookings with Google Calendar automatically"
+                  connected={googleConnected}
+                  statusLabel={googleConnected ? "Connected" : "Not connected"}
+                  href="/admin/settings/google"
+                />
+                <ServiceTile
+                  logo={<MTNLogo className="w-8 h-8" />}
+                  name="MTN Mobile Money"
+                  tooltip="Receive guest payment disbursements via MoMo"
+                  connected={momoConnected}
+                  statusLabel={momoConnected ? "Verified" : hotel.momo_phone ? "Pending verification" : "Not configured"}
+                  href="/admin/settings/momo"
+                />
+                <ServiceTile
+                  logo={<CreditCard className="size-8 text-[#2D4A3E] shrink-0" aria-hidden="true" />}
+                  name="Card Payments"
+                  tooltip="Accept card payments from guests with automatic payouts"
+                  connected={paystackConnected}
+                  statusLabel={paystackConnected ? "Connected" : "Not configured"}
+                  href="/admin/settings/paystack"
+                />
+                <ServiceTile
+                  logo={
+                    <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none">
+                      <path d="M20 18h-2V9.25L12 13 6 9.25V18H4V6h1.2l6.8 4.25L18.8 6H20v12z" fill="#EA4335"/>
+                      <rect x="2" y="4" width="20" height="16" rx="2" stroke="#EA4335" strokeWidth="1.2" fill="none"/>
+                    </svg>
+                  }
+                  name="Gmail"
+                  tooltip="Send booking confirmations and receipts via Gmail"
+                  connected={false}
+                  statusLabel="Not configured"
+                  comingSoon
+                />
+              </>
+            )}
           </div>
         </div>
       </div>

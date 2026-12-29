@@ -7,6 +7,7 @@ import { Container } from "../components/Container";
 import { FadeIn } from "../components/FadeIn";
 import { BookingWidget } from "../components/BookingWidget";
 import { CurrencyToggle } from "../components/CurrencyToggle";
+import { Price } from "../components/CurrencyContext";
 
 interface WidgetPageProps {
   params: Promise<{ hotelSlug: string }>;
@@ -221,7 +222,7 @@ export default async function WidgetPage({ params }: WidgetPageProps) {
                     {room.pricingTiers.length > 0 && (
                       <p className="mt-3">
                         <span className="font-heading text-h4 font-light text-green">
-                          From ${room.pricingTiers[0].price}
+                          From <Price amount={room.pricingTiers[0].price} />
                         </span>
                         <span className="ml-1 font-body text-xs text-gray">
                           / night

@@ -170,7 +170,7 @@ export function ReviewsList({
           )
         )}
 
-        {merged.length === 0 && !googleLoading && (
+        {merged.length === 0 && !googleLoading && !googleError && (
           <div className="admin-card py-12 text-center">
             <p className="text-gray-500">No reviews yet.</p>
           </div>

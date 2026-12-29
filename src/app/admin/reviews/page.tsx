@@ -1,5 +1,6 @@
 import { getAllReviews, getReviewStats, getHotelById } from "@/lib/db";
 import { getSession } from "@/lib/admin/auth";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { redirect } from "next/navigation";
 import { ReviewsList } from "./ReviewsList";
 import { ReviewFunnel } from "./ReviewFunnel";
@@ -16,10 +17,12 @@ export default async function ReviewsPage() {
     getHotelById(hotelId),
   ]);
 
+  // Guest reviews and review requests come from the booking bot only.
+  const botOn = isBookingBotEnabled(hotel);
   const hasGooglePlace = !!hotel?.google_place_id;
 
   // Serialize internal reviews for the client component
-  const internalReviews = reviews.map((r) => ({
+  const internalReviews = (botOn ? reviews : []).map((r) => ({
     id: r.id,
     rating: r.rating,
     feedback: r.feedback,
@@ -36,7 +39,7 @@ export default async function ReviewsPage() {
         <h1 className="admin-h1">
           Reviews
         </h1>
-        {stats.totalReviews > 0 && (
+        {botOn && stats.totalReviews > 0 && (
           <div className="text-right">
             <p className="text-xs text-gray-500">
               {stats.totalReviews} internal · avg {stats.averageRating.toFixed(1)} ★
@@ -45,7 +48,7 @@ export default async function ReviewsPage() {
         )}
       </div>
 
-      <ReviewFunnel />
+      {botOn && <ReviewFunnel />}
 
       <ReviewsList
         internalReviews={internalReviews}
