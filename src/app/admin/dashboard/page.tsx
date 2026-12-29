@@ -6,14 +6,14 @@ import { CalendarBoard } from "../calendar/CalendarBoard";
 
 function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub?: string; icon: LucideIcon }) {
   return (
-    <div className="admin-card">
+    <div className="admin-card p-3 sm:p-6">
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-gray-500">{label}</p>
-          <p className="text-2xl font-bold mt-1 text-gray-900">{value}</p>
+          <p className="text-lg sm:text-2xl font-bold sm:mt-1 text-gray-900">{value}</p>
           {sub && <p className="text-xs text-gray-500 mt-1">{sub}</p>}
         </div>
-        <Icon className="size-6 text-[#2D4A3E] shrink-0" aria-hidden="true" />
+        <Icon className="hidden sm:block size-6 text-[#2D4A3E] shrink-0" aria-hidden="true" />
       </div>
     </div>
   );
@@ -36,9 +36,14 @@ export default async function DashboardPage() {
 
   return (
     <div className="admin-page">
-      <h1 className="admin-h1 mb-6">Dashboard</h1>
+      <h1 className="admin-h1 mb-3 sm:mb-6">Dashboard</h1>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      {/* C1: every booking from every source, the main block of the dashboard. */}
+      <div className="mb-8">
+        <CalendarBoard onDashboard />
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
         <StatCard
           icon={CalendarDays}
           label="Total Bookings"
@@ -63,11 +68,6 @@ export default async function DashboardPage() {
           value={conversations}
           sub={`${referrals.totalCodes} referral codes · ${referrals.totalUses} uses`}
         />
-      </div>
-
-      {/* C1: every booking from every source, the main block of the dashboard. */}
-      <div className="mb-8">
-        <CalendarBoard onDashboard />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
