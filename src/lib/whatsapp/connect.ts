@@ -80,7 +80,8 @@ export async function connectWhatsApp(
   if (!code || !wabaId) return stop(400, "Missing required fields: code, wabaId");
 
   const current = await deps.currentNumber();
-  const button = current ? "Connect a different number" : "Connect WhatsApp";
+  // The button on screen when the message shows: the confirm step stays open after a stop.
+  const button = current ? "Continue" : "Connect WhatsApp";
   const notConnected = `${current ? "The new number" : "WhatsApp"} was not connected and nothing was changed on your phone.`;
   const redo = `Press ${button} again, choose to connect your existing WhatsApp Business app number, and scan the QR code with that phone when asked.`;
 

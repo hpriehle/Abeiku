@@ -165,7 +165,7 @@ describe("Connect a different number (hotel already connected)", () => {
     const d = deps(graph, { current });
     const out = await connectWhatsApp(d, { ...base, finishEvent: "FINISH", isOnBizApp: false, newNumber: true });
     expectStopped(d, out);
-    expect(out.body.error).toMatch(/^The new number was not connected.*Press Connect a different number again/);
+    expect(out.body.error).toMatch(/^The new number was not connected.*Press Continue again/);
     expect(out.body.error).not.toMatch(/tick/);
   });
 
@@ -177,14 +177,18 @@ describe("Connect a different number (hotel already connected)", () => {
   it("failed code exchange leaves the row alone", async () => {
     const d = deps(onApp, { current });
     d.exchangeCode.mockResolvedValueOnce(null as unknown as string);
-    expect((await connectWhatsApp(d, appFlow)).status).toBe(502);
+    const out = await connectWhatsApp(d, appFlow);
+    expect(out.status).toBe(502);
+    expect(out.body.error).toMatch(/Press Continue again/);
     expect(d.graph).not.toHaveBeenCalled();
     expect(d.saveHotel).not.toHaveBeenCalled();
   });
 
   it("failed subscribe leaves the row alone: the new number would get no messages", async () => {
     const d = deps(onApp, { current, failPath: "/subscribed_apps" });
-    expect((await connectWhatsApp(d, appFlow)).status).toBe(502);
+    const out = await connectWhatsApp(d, appFlow);
+    expect(out.status).toBe(502);
+    expect(out.body.error).toMatch(/Press Continue again/);
     expect(d.saveHotel).not.toHaveBeenCalled();
   });
 
@@ -192,7 +196,7 @@ describe("Connect a different number (hotel already connected)", () => {
     const d = deps(onApp, { current, saveErrors: ["down", "down"] });
     const out = await connectWhatsApp(d, appFlow);
     expect(out.status).toBe(500);
-    expect(out.body.error).toMatch(/so the new number is not connected here yet/);
+    expect(out.body.error).toMatch(/so the new number is not connected here yet.*Press Continue again/);
     expect(paths(d)).not.toContain("pn1/smb_app_data");
   });
 
