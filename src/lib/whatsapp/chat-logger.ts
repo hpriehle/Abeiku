@@ -21,6 +21,8 @@ export interface LogMessageParams {
   senderName?: string | null;
   guestState?: string;
   step?: string;
+  /** An automatic reply: the inbox list keeps showing the guest's message, so the chat doesn't look answered. */
+  stillWaiting?: boolean;
 }
 
 export async function logMessage(params: LogMessageParams): Promise<void> {
@@ -54,17 +56,19 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
     });
 
   // Update conversation last_message_at + preview
-  const touch = supabase
-    .from("conversations")
-    .update({
-      last_message_at: new Date().toISOString(),
-      last_message_preview: params.body?.slice(0, 100) ?? null,
-    })
-    .eq("hotel_id", params.hotelId)
-    .eq("phone", params.phone)
-    .then(({ error }) => {
-      if (error) console.error("[ChatLogger] update conversation error:", error.message);
-    });
+  const touch = params.stillWaiting
+    ? Promise.resolve()
+    : supabase
+        .from("conversations")
+        .update({
+          last_message_at: new Date().toISOString(),
+          last_message_preview: params.body?.slice(0, 100) ?? null,
+        })
+        .eq("hotel_id", params.hotelId)
+        .eq("phone", params.phone)
+        .then(({ error }) => {
+          if (error) console.error("[ChatLogger] update conversation error:", error.message);
+        });
 
   // Increment unread count for inbound messages
   const unread =

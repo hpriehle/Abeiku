@@ -39,6 +39,8 @@ export interface Hotel extends HotelBilling {
   whatsapp_waba_id: string | null;
   whatsapp_display_phone: string | null;
   whatsapp_verify_token: string | null;
+  /** Manager numbers for booking alerts (docs/go-live-whatsapp.sql); undefined before that migration. */
+  alert_whatsapp?: string | null;
   /** Number is shared with the WhatsApp Business app (coexistence). */
   whatsapp_is_on_biz_app?: boolean | null;
   whatsapp_business_id?: string | null;
@@ -425,6 +427,8 @@ export async function upsertConversation(
     })
     .select()
     .single();
+  // Another message of the same guest made the row in between (a photo album): use that one.
+  if (error?.code === "23505") return upsertConversation(hotelId, phone, updates);
   if (error) throw error;
   return data;
 }

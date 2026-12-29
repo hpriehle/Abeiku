@@ -4,7 +4,8 @@
 // booking bot. Abeiku's own booking flow (state-machine.ts) stays in the code
 // but only runs for a hotel whose `whatsapp_booking_bot_enabled` is true.
 // Every other hotel (the default) just gets the message stored for the inbox:
-// no automatic reply, no booking, no "Booking Confirmed", no read receipt.
+// no booking, no "Booking Confirmed", no read receipt. The only automatic text is the
+// optional first reply (auto-reply.ts), off unless its env switch is set.
 
 import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";

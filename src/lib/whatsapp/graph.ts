@@ -18,7 +18,7 @@ export class GraphError extends Error {
 export async function graphFetch<T = unknown>(
   path: string,
   token: string,
-  init: { method?: string; body?: object; query?: Record<string, string> } = {},
+  init: { method?: string; body?: object; query?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<T> {
   const url = new URL(`${GRAPH_BASE}/${path.replace(/^\//, "")}`);
   for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, v);
@@ -30,6 +30,7 @@ export async function graphFetch<T = unknown>(
       ...(init.body ? { "Content-Type": "application/json" } : {}),
     },
     body: init.body ? JSON.stringify(init.body) : undefined,
+    signal: init.signal,
   });
 
   const json = await res.json().catch(() => ({}));
