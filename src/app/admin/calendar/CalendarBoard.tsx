@@ -50,14 +50,14 @@ function useRange(from: string | null, to: string | null, reload: number): Range
 }
 
 /**
- * The hotel's bookings from every source in one place: a 14-day timeline (a lane per room)
- * or a month view, the next arrivals and departures, and a read-only detail drawer.
+ * The hotel's bookings from every source in one place: a month view (the default)
+ * or a 14-day timeline (a lane per room), the next arrivals and departures, and a read-only detail drawer.
  * `onDashboard`: titled "Calendar" with a link to the full page.
  */
 export function CalendarBoard({ onDashboard = false }: { onDashboard?: boolean }) {
   // Today on Harrison's device; null during the server render.
   const today = useSyncExternalStore(noSubscribe, localToday, () => null);
-  const [view, setView] = useState<"timeline" | "month">("timeline");
+  const [view, setView] = useState<"timeline" | "month">("month");
   const [weekOffset, setWeekOffset] = useState(0);
   const [monthOffset, setMonthOffset] = useState(0);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -126,8 +126,8 @@ export function CalendarBoard({ onDashboard = false }: { onDashboard?: boolean }
           <div role="group" aria-label="View" className="inline-flex rounded-lg border border-[#868e9c] p-0.5">
             {(
               [
-                ["timeline", "14 days"],
                 ["month", "Month"],
+                ["timeline", "14 days"],
               ] as const
             ).map(([v, label]) => (
               <button

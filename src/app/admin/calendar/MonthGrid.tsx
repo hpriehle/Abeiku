@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { addDays, roomsBookedOn, type Stay } from "@/lib/bookings/calendar-view";
 import { fmtDay, nightsLabel, OccupancyMeter, roomsLabel, SourceBadge, stayAriaLabel } from "./parts";
 
@@ -23,8 +24,8 @@ function staysOn(stays: Stay[], date: string) {
 }
 
 /**
- * Month view. Every day shows "booked/total" rooms; on wider screens also the guests that night.
- * Tapping a day lists its stays underneath (the phone view relies on this).
+ * Month view. Every day shows the rooms booked and the guests that night, in their source's colour.
+ * Tapping a day lists its stays underneath; a night with one booking also opens that booking.
  */
 export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled, selected, onSelect, onOpen }: Props) {
   const first = `${year}-${String(month).padStart(2, "0")}-01`;
@@ -38,6 +39,7 @@ export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled
   ];
   while (cells.length % 7) cells.push(null);
 
+  const dayRef = useRef<HTMLElement>(null);
   const dayStays = selected ? staysOn(visible, selected) : [];
 
   return (
@@ -63,10 +65,15 @@ export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled
             <button
               key={date}
               type="button"
-              onClick={() => onSelect(date)}
+              onClick={() => {
+                onSelect(date);
+                if (nightStays.length === 1) onOpen(nightStays[0]);
+                // The list is below the fold on a phone; wait for it to render.
+                else requestAnimationFrame(() => dayRef.current?.scrollIntoView({ block: "nearest" }));
+              }}
               aria-label={label}
               aria-pressed={isSelected}
-              className={`flex min-h-16 flex-col gap-1 bg-white p-1 text-left align-top hover:bg-gray-50 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-[#2D4A3E] sm:min-h-24 sm:p-1.5 ${
+              className={`flex min-h-16 min-w-0 flex-col gap-1 bg-white p-0.5 text-left align-top hover:bg-gray-50 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-[#2D4A3E] sm:min-h-24 sm:p-1.5 ${
                 isSelected ? "ring-2 ring-inset ring-[#2D4A3E]" : ""
               }`}
             >
@@ -81,7 +88,7 @@ export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled
               <span aria-hidden="true">
                 <OccupancyMeter booked={booked} total={totalRooms} compact textFromSm />
               </span>
-              <span aria-hidden="true" className="hidden w-full min-w-0 flex-col gap-0.5 sm:flex">
+              <span aria-hidden="true" className="flex w-full min-w-0 flex-col gap-0.5">
                 {nightStays.slice(0, 2).map((s) => (
                   <span
                     key={s.id}
@@ -91,7 +98,7 @@ export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled
                     {s.guest_name.split(" ")[0] || "No name"}
                   </span>
                 ))}
-                {nightStays.length > 2 && <span className="text-[11px] text-gray-700">+{nightStays.length - 2} more</span>}
+                {nightStays.length > 2 && <span className="text-[11px] text-gray-700">+{nightStays.length - 2}<span className="hidden sm:inline"> more</span></span>}
               </span>
             </button>
           );
@@ -99,7 +106,7 @@ export function MonthGrid({ year, month, today, stays, totalRooms, showCancelled
       </div>
 
       {selected && (
-        <section className="mt-4" aria-labelledby="day-heading">
+        <section ref={dayRef} className="mt-4" aria-labelledby="day-heading">
           <h3 id="day-heading" className="text-sm font-semibold text-gray-900">
             {fmtDay(selected, { weekday: "long", day: "numeric", month: "long" })}
           </h3>
