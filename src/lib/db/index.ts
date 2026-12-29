@@ -1,6 +1,8 @@
 import { supabase } from "@/lib/supabase/client";
 import { Booking, Conversation, ConversationContext, GuestState } from "@/lib/whatsapp/types";
 import type { HotelBilling } from "@/lib/billing/access";
+import { mergePayments, type HotelPayment, type PaidBookingRow, type PaymentRow, type ReferralPaymentRow } from "@/lib/payments/ledger";
+import { allRows } from "./all-rows";
 
 // --- Hotel types ---
 
@@ -299,6 +301,18 @@ export async function getHotelRoomBySlug(hotelId: string, slug: string): Promise
     .maybeSingle();
   if (error) throw error;
   return data;
+}
+
+/** Rooms taken off sale (inactive): kept, shown only under "Hidden rooms" in the admin. */
+export async function getHiddenRooms(hotelId: string): Promise<HotelRoom[]> {
+  const { data, error } = await supabase
+    .from("hotel_rooms")
+    .select("*")
+    .eq("hotel_id", hotelId)
+    .eq("active", false)
+    .order("position", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
 }
 
 /** Get all member rooms belonging to a group */
@@ -1525,69 +1539,26 @@ export async function createPlatformEarning(
 
 // --- Payment dashboard queries ---
 
-export interface PaymentWithBooking extends Payment {
-  guest_name: string | null;
-  room_slug: string | null;
-}
-
-export async function getPaymentsForHotel(
-  hotelId: string,
-  filters?: { status?: Payment["status"]; provider?: Payment["provider"]; limit?: number; offset?: number }
-): Promise<PaymentWithBooking[]> {
-  let query = supabase
-    .from("payments")
-    .select("*, bookings!inner(guest_name, room_slug)")
-    .eq("hotel_id", hotelId)
-    .order("created_at", { ascending: false });
-
-  if (filters?.status) query = query.eq("status", filters.status);
-  if (filters?.provider) query = query.eq("provider", filters.provider);
-  if (filters?.limit) query = query.limit(filters.limit);
-  if (filters?.offset) query = query.range(filters.offset, filters.offset + (filters.limit ?? 50) - 1);
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  return (data ?? []).map((row: Record<string, unknown>) => {
-    const booking = row.bookings as { guest_name: string | null; room_slug: string | null } | null;
-    const { bookings: _, ...payment } = row;
-    return {
-      ...payment,
-      guest_name: booking?.guest_name ?? null,
-      room_slug: booking?.room_slug ?? null,
-    } as PaymentWithBooking;
-  });
-}
-
-export async function getPaymentStats(
-  hotelId: string
-): Promise<{
-  total: number;
-  completed: number;
-  failed: number;
-  pending: number;
-  totalAmount: number;
-  totalFees: number;
-}> {
-  const { data, error } = await supabase
-    .from("payments")
-    .select("status, amount, platform_fee")
-    .eq("hotel_id", hotelId);
-  if (error) throw error;
-
-  const payments = data ?? [];
-  return {
-    total: payments.length,
-    completed: payments.filter((p) => p.status === "completed").length,
-    failed: payments.filter((p) => p.status === "failed").length,
-    pending: payments.filter((p) => p.status === "pending").length,
-    totalAmount: payments
-      .filter((p) => p.status === "completed")
-      .reduce((sum, p) => sum + (p.amount - p.platform_fee), 0),
-    totalFees: payments
-      .filter((p) => p.status === "completed")
-      .reduce((sum, p) => sum + p.platform_fee, 0),
-  };
+/** Every payment of the hotel, whichever table holds it (see src/lib/payments/ledger.ts), newest first. */
+export async function getPaymentsForHotel(hotelId: string): Promise<HotelPayment[]> {
+  const [payments, bookings, referrals] = await Promise.all([
+    allRows<PaymentRow>((from, to) =>
+      supabase.from("payments").select("*, booking:bookings(*)").eq("hotel_id", hotelId).order("id").range(from, to)
+    ),
+    allRows<PaidBookingRow>((from, to) =>
+      supabase
+        .from("bookings")
+        .select("*")
+        .eq("hotel_id", hotelId)
+        .in("payment_status", ["paid", "refunded", "pending"])
+        .order("id")
+        .range(from, to)
+    ),
+    allRows<ReferralPaymentRow>((from, to) =>
+      supabase.from("referral_bookings").select("*").eq("hotel_id", hotelId).order("id").range(from, to)
+    ),
+  ]);
+  return mergePayments({ payments, bookings, referrals });
 }
 
 export async function getDisbursementsForHotel(

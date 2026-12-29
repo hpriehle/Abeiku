@@ -1,7 +1,8 @@
-import { CircleCheck, Hourglass, Landmark, Wallet, type LucideIcon } from "lucide-react";
+import { Ban, CircleCheck, Hourglass, Landmark, Wallet, type LucideIcon } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/admin/auth";
-import { getHotelById, getPaymentsForHotel, getPaymentStats } from "@/lib/db";
+import { getHotelById, getPaymentsForHotel } from "@/lib/db";
+import { paymentTotals } from "@/lib/payments/ledger";
 import { PaymentsTable } from "./PaymentsTable";
 
 function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub?: string; icon: LucideIcon }) {
@@ -19,6 +20,14 @@ function StatCard({ label, value, sub, icon: Icon }: { label: string; value: str
   );
 }
 
+/** "GHS 1,400 + USD 100"; zero in the hotel's currency when there is nothing. */
+function sums(byCurrency: Record<string, number>, currency: string): string {
+  const parts = Object.entries(byCurrency).map(([c, n]) => `${c} ${n.toLocaleString("en-US")}`);
+  return parts.join(" + ") || `${currency} 0`;
+}
+
+const plural = (n: number) => `${n} ${n === 1 ? "payment" : "payments"}`;
+
 export default async function PaymentsPage() {
   const session = await getSession();
   if (!session) redirect("/admin/login");
@@ -26,12 +35,10 @@ export default async function PaymentsPage() {
   const hotel = await getHotelById(session.hotelId);
   if (!hotel) redirect("/admin/login");
 
-  const [payments, stats] = await Promise.all([
-    getPaymentsForHotel(session.hotelId, { limit: 50 }),
-    getPaymentStats(session.hotelId),
-  ]);
+  const payments = await getPaymentsForHotel(session.hotelId);
+  const totals = paymentTotals(payments);
+  const viaAbeiku = totals.fees !== null;
 
-  const currency = hotel.currency;
   const payoutLabel = hotel.payout_method === "momo"
     ? "Mobile Money"
     : hotel.paystack_subaccount_code
@@ -40,40 +47,54 @@ export default async function PaymentsPage() {
 
   return (
     <div className="admin-page">
-      <h1 className="admin-h1 mb-6">Payments</h1>
+      <h1 className="admin-h1">Payments</h1>
+      <p className="admin-subtitle mb-6">
+        Every payment Abeiku knows about: your website, WhatsApp bookings, Mobile Money and cards.
+        {!viaAbeiku && " None went through Abeiku: guests paid you directly, so there are no Abeiku fees or payouts to show."}
+      </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8 ${viaAbeiku ? "xl:grid-cols-5" : ""}`}>
         <StatCard
           icon={CircleCheck}
           label="Total Received"
-          value={`${currency} ${stats.totalAmount.toLocaleString()}`}
-          sub={`${stats.completed} payments`}
+          value={sums(totals.received, hotel.currency)}
+          sub={plural(totals.completed) + (totals.without_amount ? `, ${totals.without_amount} with no amount recorded` : "")}
         />
         <StatCard
           icon={Hourglass}
           label="Pending"
-          value={stats.pending}
+          value={totals.pending}
           sub="Awaiting confirmation"
         />
         <StatCard
-          icon={Wallet}
-          label="Platform Fees Paid"
-          value={`${currency} ${stats.totalFees.toLocaleString()}`}
-          sub={`Across ${stats.completed} payments`}
+          icon={Ban}
+          label="Not counted"
+          value={totals.not_counted}
+          sub="Refunded, cancelled or failed"
         />
-        <StatCard
-          icon={Landmark}
-          label="Payout Method"
-          value={payoutLabel}
-          sub={hotel.payout_method === "momo" ? "Instant via MoMo" : "T+1 to bank"}
-        />
+        {viaAbeiku && (
+          <>
+            <StatCard
+              icon={Wallet}
+              label="Platform Fees Paid"
+              value={sums(totals.fees!, hotel.currency)}
+              sub="Only on payments through Abeiku"
+            />
+            <StatCard
+              icon={Landmark}
+              label="Payout Method"
+              value={payoutLabel}
+              sub={hotel.payout_method === "momo" ? "Instant via MoMo" : hotel.paystack_subaccount_code ? "T+1 to bank" : undefined}
+            />
+          </>
+        )}
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200">
         <div className="p-5 border-b border-gray-100">
-          <h3 className="text-lg font-semibold text-gray-900">Payment History</h3>
+          <h2 className="text-lg font-semibold text-gray-900">Payment History</h2>
         </div>
-        <PaymentsTable payments={payments} currency={currency} />
+        <PaymentsTable payments={payments} viaAbeiku={viaAbeiku} />
       </div>
     </div>
   );

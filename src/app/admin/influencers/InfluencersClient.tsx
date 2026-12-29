@@ -17,6 +17,8 @@ interface AdminData {
   site_url: string | null;
   partners: PartnerView[];
   bookings: BookingView[];
+  /** First day clicks were recorded for this hotel; null if not known. */
+  clicks_since: string | null;
 }
 
 interface IssuedLink {
@@ -43,6 +45,14 @@ const TYPE_LABEL: Record<PartnerType, string> = {
 
 type Filter = "owed" | "all" | "unknown";
 
+type Sort = "newest" | "clicks" | "bookings";
+
+function sortPartners(partners: PartnerView[], sort: Sort): PartnerView[] {
+  if (sort === "newest") return partners; // the order the server sends
+  const value = (p: PartnerView) => (sort === "clicks" ? p.clicks.total : p.bookings);
+  return [...partners].sort((a, b) => value(b) - value(a));
+}
+
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -52,6 +62,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
   const [showForm, setShowForm] = useState(false);
   const [issued, setIssued] = useState<IssuedLink | null>(null);
   const [filter, setFilter] = useState<Filter>("owed");
+  const [sort, setSort] = useState<Sort>("newest");
   const [error, setError] = useState("");
 
   async function refresh() {
@@ -86,6 +97,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
     }
   }
 
+  const partners = sortPartners(data.partners, sort);
   const owedTotals = sumByCurrency(data.partners, "owed");
   const counts: Record<Filter, number> = {
     owed: data.bookings.filter((b) => b.status === "owed").length,
@@ -104,7 +116,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
             Partners
           </h1>
           <p className="text-sm text-gray-700 mt-1 max-w-2xl">
-            Agencies, local referrers and influencers: their bookings and the commission you owe them.
+            Agencies, local referrers and influencers: clicks on their links, their bookings and the commission you owe them.
           </p>
           <p className="text-sm text-gray-900 mt-2">
             Owed now: <strong>{owedTotals || formatMoney(0, "GHS")}</strong>
@@ -145,9 +157,32 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
       )}
 
       <section className={CARD} aria-labelledby="partners-heading">
-        <h2 id="partners-heading" className="px-4 py-3 border-b border-gray-200 text-sm font-semibold text-gray-900">
-          {data.partners.length === 1 ? "1 partner" : `${data.partners.length} partners`}
-        </h2>
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-200">
+          <h2 id="partners-heading" className="text-sm font-semibold text-gray-900">
+            {data.partners.length === 1 ? "1 partner" : `${data.partners.length} partners`}
+          </h2>
+          {data.partners.length > 1 && (
+            <label className="flex items-center gap-2 text-sm text-gray-800 whitespace-nowrap">
+              Sort by
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+                className="px-2 min-h-11 sm:min-h-9 border border-gray-500 rounded-lg text-base sm:text-sm text-gray-900 bg-white"
+              >
+                <option value="newest">Newest</option>
+                <option value="clicks">Most clicks</option>
+                <option value="bookings">Most bookings</option>
+              </select>
+            </label>
+          )}
+        </div>
+        {data.site_url !== null && data.partners.length > 0 && (
+          <p className="px-4 py-2 text-xs text-gray-700 border-b border-gray-200">
+            Clicks are people who opened the link. Bots and link previews are left out, and the same person within 30
+            minutes counts once.
+            {data.clicks_since && ` Counting started on ${formatDate(data.clicks_since)}; earlier clicks were not recorded.`}
+          </p>
+        )}
         {data.site_url === null && (
           <p className="px-4 py-3 text-sm text-amber-900 bg-amber-50 border-b border-amber-200">
             This hotel has no partner website set up, so partners have no referral link yet. Ask Abeiku to add your
@@ -164,11 +199,17 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
         ) : (
           <>
             <ul className="md:hidden divide-y divide-gray-200">
-              {data.partners.map((p) => (
+              {partners.map((p) => (
                 <li key={p.id} className="p-4 space-y-2">
                   <PartnerIdentity p={p} />
                   <p className="text-sm text-gray-800">{ruleLabel(p.commission_kind, p.commission_value, p.currency)}</p>
                   <dl className="grid grid-cols-3 gap-2 text-sm">
+                    <Amount label="Clicks" value={String(p.clicks.total)} strong />
+                    <Amount label="Last 30 days" value={String(p.clicks.last_30_days)} />
+                    <Amount label="Last click" value={formatDate(p.clicks.last_click_at)} />
+                  </dl>
+                  <dl className="grid grid-cols-4 gap-2 text-sm">
+                    <Amount label="Bookings" value={String(p.bookings)} />
                     <Amount label="Pending" value={formatMoney(p.totals.pending, p.currency)} />
                     <Amount label="Owed" value={formatMoney(p.totals.owed, p.currency)} strong />
                     <Amount label="Paid" value={formatMoney(p.totals.paid, p.currency)} />
@@ -186,6 +227,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                   <tr>
                     <th className={`${TH} text-left`}>Partner / code</th>
                     <th className={`${TH} text-left`}>Rule</th>
+                    <th className={`${TH} text-right`}>Clicks</th>
                     <th className={`${TH} text-right`}>Bookings</th>
                     <th className={`${TH} text-right`}>Pending</th>
                     <th className={`${TH} text-right`}>Owed</th>
@@ -194,7 +236,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.partners.map((p) => (
+                  {partners.map((p) => (
                     <tr key={p.id} className="border-t border-gray-200 align-top">
                       <td className="px-4 py-3 min-w-56">
                         <PartnerIdentity p={p} />
@@ -202,6 +244,13 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
                       </td>
                       <td className="px-4 py-3 text-gray-800 min-w-32">
                         {ruleLabel(p.commission_kind, p.commission_value, p.currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-800 whitespace-nowrap">
+                        <div className="font-semibold text-gray-900">{p.clicks.total}</div>
+                        <div className="text-xs text-gray-600">{p.clicks.last_30_days} in last 30 days</div>
+                        <div className="text-xs text-gray-600">
+                          {p.clicks.last_click_at ? `Last: ${formatDate(p.clicks.last_click_at)}` : "No clicks yet"}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right text-gray-800">{p.bookings}</td>
                       <td className="px-4 py-3 text-right text-gray-800 whitespace-nowrap">
