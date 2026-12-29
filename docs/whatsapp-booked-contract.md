@@ -66,7 +66,7 @@ Digits only, for example `101800` = "Meta ad, Siteboard rounds, saw GHS 800":
 | Digits | Meaning |
 |---|---|
 | 1st | Source: `0` none, `1` Meta, `2` Instagram, `3` Google, `4` TikTok, `5` ChatGPT, `9` any other |
-| 2nd and 3rd | Campaign: `00` none, `01` Siteboard rounds, `02` Siteboard loop, `99` not in the list |
+| 2nd and 3rd | Campaign: `00` none, `01` Siteboard rounds, `02` Siteboard loop, `99` any other |
 | then 3 or 4, optional | The 1 Room price the guest was shown, in cedis |
 
 The inbox shows the meaning under every guest message with a `Ref:` line and in the Mark as

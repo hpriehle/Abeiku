@@ -43,28 +43,29 @@ export const refLine = (text: string | null | undefined) =>
   lineOf(text ?? "", "Ref")?.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 100) || undefined;
 
 // A copy of aracuya.com's table (its src/lib/booking/ref-code.ts): a new source or campaign goes in both.
+// Never change or reuse a code: guests have already sent it.
 // [first digit, utm_source in older texts, what the manager reads]
 const REF_SOURCES = [
   ["0", "", "No source"],
   ["1", "meta", "Meta ad"],
-  ["2", "ig", "Instagram ad"],
-  ["3", "google", "Google ad"],
-  ["4", "tiktok", "TikTok ad"],
-  ["5", "chatgpt.com", "ChatGPT"], // ChatGPT puts this on its ordinary links too, so it isn't called an ad
+  ["2", "ig", "Instagram"],
+  ["3", "google", "Google"],
+  ["4", "tiktok", "TikTok"],
+  ["5", "chatgpt.com", "ChatGPT"],
   ["9", "", "Other source"],
 ];
 const REF_CAMPAIGNS: Record<string, string> = {
   "00": "",
   "01": "Siteboard rounds",
   "02": "Siteboard loop",
-  "99": "campaign not in the list",
+  "99": "Other campaign",
 };
 
 /**
  * What a Ref line means, for the manager: "101800" → "From: Meta ad, Siteboard rounds, saw GHS 800".
  * Digits: source (1), campaign (2), then optionally the 1 Room price the guest was shown (3 or 4).
  * Older texts ("meta-siteboard-rounds", "meta-jan.p800", "p700") read the same way; anything else is shown as written.
- * `ad`: the guest is known to come from an ad.
+ * `ad`: the booking counts for an ad: Meta, or any campaign.
  */
 export function refMeaning(ref: string): { label: string; ad: boolean } {
   let source: string | undefined;
@@ -89,7 +90,7 @@ export function refMeaning(ref: string): { label: string; ad: boolean } {
   const from = source === "No source" && !campaign ? "Not from an ad" : `From: ${[source, campaign].filter(Boolean).join(", ")}`;
   return {
     label: price ? `${from}, saw GHS ${Number(price).toLocaleString("en-US")}` : from,
-    ad: source.endsWith(" ad"),
+    ad: source === "Meta ad" || !!campaign,
   };
 }
 
