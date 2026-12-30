@@ -2,6 +2,7 @@ import { MessageSquare } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/admin/auth";
 import { getHotelById, getMessageTemplates, getTemplateSentCounts } from "@/lib/db";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { TemplateEditor } from "../TemplateEditor";
 
 export default async function TemplatesPage() {
@@ -13,6 +14,8 @@ export default async function TemplatesPage() {
     getMessageTemplates(session.hotelId),
     getTemplateSentCounts(session.hotelId),
   ]);
+
+  if (!isBookingBotEnabled(hotel)) redirect("/admin/communication/inbox");
 
   const waConnected = !!hotel?.whatsapp_access_token;
 

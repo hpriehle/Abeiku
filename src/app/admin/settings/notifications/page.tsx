@@ -4,6 +4,7 @@ import { hotelView } from "@/lib/admin/hotel-view";
 import Link from "next/link";
 import { getSession } from "@/lib/admin/auth";
 import { getHotelById, getNotificationPreferences, getNotificationLog } from "@/lib/db";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { NotificationSettings } from "./NotificationSettings";
 
 export default async function NotificationsPage() {
@@ -17,6 +18,7 @@ export default async function NotificationsPage() {
   ]);
 
   if (!hotel) redirect("/admin/login");
+  if (!isBookingBotEnabled(hotel)) redirect("/admin/settings");
 
   return (
     <div className="admin-page-narrow">

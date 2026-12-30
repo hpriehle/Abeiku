@@ -34,7 +34,7 @@ const FEATURES = [
   {
     icon: CalendarDays,
     title: "One calendar for every booking",
-    text: "See bookings from your own website, Google Calendar, Airbnb, VRBO and Booking.com in one place. Add phone and walk-in bookings by hand.",
+    text: "See bookings from your own website, Google Calendar, Airbnb, VRBO and Booking.com in one place.",
   },
   {
     icon: Bell,
@@ -45,6 +45,11 @@ const FEATURES = [
     icon: Users,
     title: "Partners and agencies",
     text: "Track the bookings that tour operators, agencies and other partners send you, and the commission you owe them. Each partner gets their own page with their bookings and what they are owed, in cedis or dollars.",
+  },
+  {
+    icon: MessageCircle,
+    title: "Guest chats in one inbox",
+    text: "Connect your hotel's WhatsApp number, then read and answer your guests' messages in one inbox.",
   },
 ] as const;
 
@@ -165,18 +170,6 @@ export default function Home() {
                   <p className="mt-2 text-base text-gray-700 leading-relaxed">{text}</p>
                 </div>
               ))}
-              <div className="bg-white rounded-xl border-2 border-dashed border-gray-400 p-5 sm:p-6">
-                <div className="flex items-center justify-between gap-3">
-                  <MessageCircle className="w-7 h-7 text-[#2D4A3E]" aria-hidden="true" />
-                  <span className="rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-3 py-1 text-sm font-semibold">
-                    Coming soon
-                  </span>
-                </div>
-                <h3 className="mt-3 text-lg font-semibold">Guest chats in one inbox</h3>
-                <p className="mt-2 text-base text-gray-700 leading-relaxed">
-                  Read and answer your guests&apos; WhatsApp messages in one inbox. This is not ready yet.
-                </p>
-              </div>
             </div>
           </div>
         </section>

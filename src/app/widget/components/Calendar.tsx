@@ -12,6 +12,8 @@ interface CalendarProps {
   onClose: () => void;
   hotelSlug: string;
   roomSlug?: string;
+  /** Rooms the guest wants: a date with fewer free is not selectable. */
+  rooms?: number;
   initialSelectingCheckOut?: boolean;
 }
 
@@ -45,6 +47,7 @@ export function Calendar({
   onClose,
   hotelSlug,
   roomSlug,
+  rooms = 1,
   initialSelectingCheckOut = false,
 }: CalendarProps) {
   const today = useMemo(() => toDateStr(new Date()), []);
@@ -65,6 +68,7 @@ export function Calendar({
 
     const params = new URLSearchParams({ start, end });
     if (roomSlug) params.set("roomSlug", roomSlug);
+    params.set("rooms", String(rooms));
 
     fetch(`/api/widget/${hotelSlug}/availability?${params}`)
       .then((res) => res.json())
@@ -74,7 +78,7 @@ export function Calendar({
         }
       })
       .catch(() => {});
-  }, [year, month, hotelSlug, roomSlug]);
+  }, [year, month, hotelSlug, roomSlug, rooms]);
 
   const prevMonth = useCallback(() => {
     if (month === 0) {

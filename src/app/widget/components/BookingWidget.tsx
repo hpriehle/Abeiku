@@ -98,7 +98,13 @@ export function BookingWidget({ room, hotel, variant = "light" }: BookingWidgetP
             {room.pricingTiers.map((t, i) => (
               <button
                 key={t.rooms}
-                onClick={() => setSelectedTier(i)}
+                onClick={() => {
+                  if (i === selectedTier) return;
+                  setSelectedTier(i);
+                  // The dates may not have this many rooms free.
+                  setCheckIn("");
+                  setCheckOut("");
+                }}
                 className={cn(
                   "border-b-2 pb-1 font-body text-small font-medium transition-all duration-200",
                   selectedTier === i
@@ -214,6 +220,7 @@ export function BookingWidget({ room, hotel, variant = "light" }: BookingWidgetP
               onClose={() => setCalendarOpen(false)}
               hotelSlug={hotel.slug}
               roomSlug={room.slug}
+              rooms={tier.rooms}
             />
           </div>
         )}

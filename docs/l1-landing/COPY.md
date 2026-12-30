@@ -28,7 +28,7 @@ Source: `src/app/page.tsx`, `src/app/signup/page.tsx`, prices and email in `src/
 ## What you get
 
 **One calendar for every booking**
-See bookings from your own website, Google Calendar, Airbnb, VRBO and Booking.com in one place. Add phone and walk-in bookings by hand.
+See bookings from your own website, Google Calendar, Airbnb, VRBO and Booking.com in one place.
 
 **Email alerts**
 Get an email when a booking comes in and when one is cancelled. Each evening, get a list of the guests who arrive tomorrow.
@@ -36,8 +36,8 @@ Get an email when a booking comes in and when one is cancelled. Each evening, ge
 **Partners and agencies**
 Track the bookings that tour operators, agencies and other partners send you, and the commission you owe them. Each partner gets their own page with their bookings and what they are owed, in cedis or dollars.
 
-**Guest chats in one inbox** (badge: Coming soon)
-Read and answer your guests' WhatsApp messages in one inbox. This is not ready yet.
+**Guest chats in one inbox**
+Connect your hotel's WhatsApp number, then read and answer your guests' messages in one inbox.
 
 ## How it works
 

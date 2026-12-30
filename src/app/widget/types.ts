@@ -37,7 +37,8 @@ export function mapHotelRoomToWidgetRoom(room: HotelRoom): WidgetRoom {
     name: room.name,
     tagline: room.tagline ?? "",
     description: room.description ?? "",
-    pricingTiers: room.pricing_tiers,
+    // Lowest price first: the widget opens on it and quotes it as "From".
+    pricingTiers: [...(room.pricing_tiers ?? [])].sort((a, b) => a.price - b.price),
     totalRooms: room.total_rooms,
     size: room.size ?? "",
     bedType: room.bed_type ?? "",

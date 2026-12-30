@@ -1,6 +1,9 @@
 // Payment callback page — Paystack redirects here after checkout
 // Verifies payment status and shows result to the guest
 
+import { redirect } from "next/navigation";
+import { getHotelById, getPaymentByPaystackReference } from "@/lib/db";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { verifyTransaction } from "@/lib/payments/paystack";
 
 export default async function PaymentCallbackPage({
@@ -11,16 +14,11 @@ export default async function PaymentCallbackPage({
   const params = await searchParams;
   const reference = params.ref || params.reference || params.trxref;
 
-  if (!reference) {
-    return (
-      <div style={styles.container}>
-        <div style={styles.card}>
-          <h1 style={styles.heading}>Invalid Link</h1>
-          <p style={styles.text}>This payment link is invalid or has expired.</p>
-        </div>
-      </div>
-    );
-  }
+  // Only the WhatsApp booking bot takes these payments: any other link here is dead.
+  const payment = reference ? await getPaymentByPaystackReference(reference) : null;
+  const hotel = payment && (await getHotelById(payment.hotel_id));
+  if (!reference || !hotel) redirect("/");
+  if (!isBookingBotEnabled(hotel)) redirect(`/widget/${hotel.slug}`);
 
   let success = false;
   let errorMessage = "";
