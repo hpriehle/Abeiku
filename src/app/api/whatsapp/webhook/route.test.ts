@@ -15,7 +15,7 @@ const updateAlertDeliveryStatus = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/alerts/delivery-log", () => ({ updateAlertDeliveryStatus: (...a: unknown[]) => updateAlertDeliveryStatus(...a) }));
 vi.mock("@/lib/whatsapp/client", () => ({ markAsRead: (id: string) => markAsRead(id) }));
 vi.mock("@/lib/whatsapp/state-machine", () => ({ handleMessage: () => handleMessage() }));
-vi.mock("@/lib/whatsapp/chat-logger", () => ({ recordMessage: (p: unknown) => recordMessage(p) }));
+vi.mock("@/lib/whatsapp/chat-logger", () => ({ recordMessage: (p: unknown) => recordMessage(p), messageStored: async () => false }));
 vi.mock("@/lib/db", () => ({
   getHotelByWhatsAppPhoneNumberId: vi.fn(async (id: string) => (id === "PNID" ? hotel : null)),
   determineGuestState: vi.fn(async () => "lead"),

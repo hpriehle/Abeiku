@@ -9,7 +9,8 @@ import {
   upsertConversation,
 } from "@/lib/db";
 import { hotelStorage } from "@/lib/hotel-context";
-import { recordMessage } from "@/lib/whatsapp/chat-logger";
+import { messageStored, recordMessage } from "@/lib/whatsapp/chat-logger";
+import { queueStatus } from "@/lib/whatsapp/hub-sync";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
 import { lastMessageAt, sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
 import { checkWebhookSignature } from "@/lib/whatsapp/signature";
@@ -22,6 +23,7 @@ const inboundDeps: InboundDeps = {
   getConversation,
   upsertConversation,
   recordMessage,
+  messageStored,
   handleMessage,
   markAsRead,
   lastMessageAt,
@@ -64,7 +66,7 @@ interface StatusUpdate {
 
 const STATUS_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 4 };
 
-async function recordStatus(s: StatusUpdate) {
+async function recordStatus(s: StatusUpdate, hotel: { id: string; slug: string }) {
   const err = s.errors?.[0];
   const errText = err ? `${err.code}: ${err.error_data?.details || err.message || err.title}` : null;
   // Booking alerts (not in chat_messages): never throws.
@@ -87,6 +89,7 @@ async function recordStatus(s: StatusUpdate) {
     })
     .eq("id", row.id);
   if (error && error.code !== "PGRST204") console.error("[webhook] status update error:", error.message);
+  await queueStatus(hotel, s.id, s.status, errText);
   if (s.status === "failed") console.warn(`[webhook] message ${s.id} to ${s.recipient_id} failed:`, err);
 }
 
@@ -152,7 +155,7 @@ export async function POST(request: NextRequest) {
         if (change.field !== "messages") continue;
 
         for (const s of (value.statuses ?? []) as StatusUpdate[]) {
-          await recordStatus(s).catch((e) => console.error("[webhook] status error:", e));
+          await recordStatus(s, hotel).catch((e) => console.error("[webhook] status error:", e));
         }
 
         const messages = value.messages;

@@ -39,7 +39,7 @@ export function hubSite(hotelSlug: string, env: NodeJS.ProcessEnv = process.env)
   return undefined;
 }
 
-const KIND_WORDS: Record<string, string> = {
+export const KIND_WORDS: Record<string, string> = {
   image: "Photo",
   audio: "Voice note",
   video: "Video",
