@@ -5,6 +5,7 @@
 // the response is returned, so un-awaited writes can be lost.
 
 import { supabase } from "@/lib/supabase/client";
+import { queueMessage } from "./hub-sync";
 
 // --- Message Logging ---
 
@@ -32,22 +33,23 @@ export async function logMessage(params: LogMessageParams): Promise<void> {
  * was stored. Never throws.
  */
 export async function recordMessage(params: LogMessageParams): Promise<boolean> {
+  const row = {
+    hotel_id: params.hotelId,
+    conversation_id: params.conversationId,
+    phone: params.phone,
+    direction: params.direction,
+    message_type: params.messageType,
+    body: params.body,
+    raw_payload: params.rawPayload ?? {},
+    wa_message_id: params.waMessageId,
+    sender_type: params.senderType,
+    sender_name: params.senderName,
+    guest_state: params.guestState,
+    step: params.step,
+  };
   const insert = supabase
     .from("chat_messages")
-    .insert({
-      hotel_id: params.hotelId,
-      conversation_id: params.conversationId,
-      phone: params.phone,
-      direction: params.direction,
-      message_type: params.messageType,
-      body: params.body,
-      raw_payload: params.rawPayload ?? {},
-      wa_message_id: params.waMessageId,
-      sender_type: params.senderType,
-      sender_name: params.senderName,
-      guest_state: params.guestState,
-      step: params.step,
-    })
+    .insert(row)
     .then(({ error }) => {
       if (error) console.error("[ChatLogger] logMessage error:", error.message);
       return !error;
@@ -78,9 +80,20 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
 
   try {
     const [ok] = await Promise.all([insert, touch, unread]);
+    if (ok) await queueMessage(params.hotelId, params.conversationId, { ...row, created_at: new Date().toISOString() });
     return ok;
   } catch (err) {
     console.error("[ChatLogger] recordMessage failed:", err);
+    return false;
+  }
+}
+
+/** Is a message with this WhatsApp id already stored? A failed lookup says no: better twice than lost. */
+export async function messageStored(hotelId: string, waMessageId: string): Promise<boolean> {
+  try {
+    const { data } = await supabase.from("chat_messages").select("id").eq("hotel_id", hotelId).eq("wa_message_id", waMessageId).limit(1);
+    return (data?.length ?? 0) > 0;
+  } catch {
     return false;
   }
 }

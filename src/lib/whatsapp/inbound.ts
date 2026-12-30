@@ -10,6 +10,7 @@ import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
 import { startsNewChat } from "./inbox-alert";
+import { BUSINESS_APP_SENDER } from "./hub-sync";
 
 export function isBookingBotEnabled(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled"> | null | undefined): boolean {
   return hotel?.whatsapp_booking_bot_enabled === true;
@@ -44,6 +45,8 @@ export interface InboundDeps {
     updates: Partial<Pick<Conversation, "guest_state" | "step" | "context">> & { guest_name?: string }
   ) => Promise<Conversation>;
   recordMessage: (params: LogMessageParams) => Promise<boolean>;
+  /** Is this WhatsApp message id stored already? */
+  messageStored?: (hotelId: string, waMessageId: string) => Promise<boolean>;
   /** The booking bot. Only called when the hotel has it switched on. */
   handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<void>;
   markAsRead: (messageId: string) => Promise<unknown>;
@@ -135,10 +138,12 @@ export async function processInbound(
  * inbox shows both sides of the conversation.
  */
 export async function storeEcho(
-  deps: Pick<InboundDeps, "getConversation" | "upsertConversation" | "recordMessage">,
+  deps: Pick<InboundDeps, "getConversation" | "upsertConversation" | "recordMessage" | "messageStored">,
   hotelId: string,
   echo: WhatsAppMessage & { to: string },
 ): Promise<boolean> {
+  // Meta may echo a message sent through the API (inbox, Siteboard), or deliver an echo twice.
+  if (await deps.messageStored?.(hotelId, echo.id)) return true;
   const conversation =
     (await deps.getConversation(hotelId, echo.to)) ?? (await deps.upsertConversation(hotelId, echo.to, { step: "idle" }));
   return deps.recordMessage({
@@ -151,7 +156,7 @@ export async function storeEcho(
     rawPayload: echo as unknown as object,
     waMessageId: echo.id,
     senderType: "admin",
-    senderName: "WhatsApp Business app",
+    senderName: BUSINESS_APP_SENDER,
     guestState: conversation.guest_state,
     step: conversation.step,
   });
