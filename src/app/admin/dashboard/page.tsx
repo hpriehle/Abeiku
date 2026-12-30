@@ -1,10 +1,20 @@
 import { CalendarDays, type LucideIcon, MessageSquare, Star, Wallet } from "lucide-react";
-import { getBookingStats, getReviewStats, getConversationCount, getReferralStats, getHotelById } from "@/lib/db";
+import {
+  getAllBookings,
+  getReviewStats,
+  getConversationCount,
+  getReferralStats,
+  getHotelById,
+  getUnreadMessageCount,
+} from "@/lib/db";
+import { toCalendarRow } from "@/lib/bookings/calendar-view";
+import { bookingRevenue, bookingStays, countStays } from "@/lib/bookings/overview";
+import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import { getSession } from "@/lib/admin/auth";
 import { redirect } from "next/navigation";
 import { CalendarBoard } from "../calendar/CalendarBoard";
 
-function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub?: string; icon: LucideIcon }) {
+function StatCard({ label, value, sub, icon: Icon }: { label: string; value: React.ReactNode; sub?: React.ReactNode; icon: LucideIcon }) {
   return (
     <div className="admin-card p-3 sm:p-6">
       <div className="flex items-start justify-between">
@@ -27,12 +37,20 @@ export default async function DashboardPage() {
   const hotel = await getHotelById(hotelId);
   const currency = hotel?.currency || "GHS";
 
-  const [bookings, reviews, conversations, referrals] = await Promise.all([
-    getBookingStats(hotelId),
-    getReviewStats(hotelId),
+  // Only the booking bot collects guest reviews and hands out referral codes.
+  const botOn = isBookingBotEnabled(hotel);
+
+  const [rawBookings, conversations, unread, reviews, referrals] = await Promise.all([
+    getAllBookings(hotelId),
     getConversationCount(hotelId),
-    getReferralStats(hotelId),
+    getUnreadMessageCount(hotelId),
+    botOn ? getReviewStats(hotelId) : null,
+    botOn ? getReferralStats(hotelId) : null,
   ]);
+  const rows = rawBookings.map(toCalendarRow);
+  const bookings = countStays(bookingStays(rows), new Date().toISOString().slice(0, 10));
+  const revenue = bookingRevenue(rows, currency);
+  const unpaid = revenue.lines.filter((l) => l.unpaid > 0);
 
   return (
     <div className="admin-page">
@@ -43,60 +61,67 @@ export default async function DashboardPage() {
         <CalendarBoard onDashboard />
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+      <div className={`grid gap-3 sm:gap-4 mb-8 ${reviews ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
         <StatCard
           icon={CalendarDays}
           label="Total Bookings"
           value={bookings.total}
-          sub={`${bookings.confirmed} upcoming · ${bookings.checked_in} in-house`}
+          sub={`${bookings.upcoming} upcoming · ${bookings.inHouse} in-house`}
         />
         <StatCard
           icon={Wallet}
-          label="Revenue (Paid)"
-          value={`${currency} ${bookings.paidRevenue.toLocaleString()}`}
-          sub={`${currency} ${bookings.totalRevenue.toLocaleString()} total`}
+          label={revenue.includesWhatsApp ? "Website and WhatsApp bookings" : "Website bookings"}
+          value={revenue.lines.map((l) => (
+            <span key={l.currency} className="block">{l.currency} {l.paid.toLocaleString()}</span>
+          ))}
+          sub={["Paid", ...unpaid.map((l) => `${l.currency} ${l.unpaid.toLocaleString()} not paid yet`)].join(" · ")}
         />
-        <StatCard
-          icon={Star}
-          label="Avg Rating"
-          value={reviews.totalReviews > 0 ? reviews.averageRating.toFixed(1) : "—"}
-          sub={`${reviews.totalReviews} reviews`}
-        />
+        {reviews && (
+          <StatCard
+            icon={Star}
+            label="Avg Rating"
+            value={reviews.totalReviews > 0 ? reviews.averageRating.toFixed(1) : "—"}
+            sub={`${reviews.totalReviews} reviews`}
+          />
+        )}
         <StatCard
           icon={MessageSquare}
           label="Conversations"
           value={conversations}
-          sub={`${referrals.totalCodes} referral codes · ${referrals.totalUses} uses`}
+          sub={`${unread} unread ${unread === 1 ? "message" : "messages"}${
+            referrals ? ` · ${referrals.totalCodes} referral codes · ${referrals.totalUses} uses` : ""
+          }`}
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className={`grid grid-cols-1 gap-6 ${reviews ? "lg:grid-cols-2" : ""}`}>
         {/* Booking Status Breakdown */}
         <div className="admin-card">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Booking Status</h3>
           <div className="space-y-3">
-            <StatusBar label="Confirmed" count={bookings.confirmed} total={bookings.total} color="bg-blue-500" />
-            <StatusBar label="Checked In" count={bookings.checked_in} total={bookings.total} color="bg-green-500" />
-            <StatusBar label="Checked Out" count={bookings.checked_out} total={bookings.total} color="bg-gray-400" />
-            <StatusBar label="Cancelled" count={bookings.cancelled} total={bookings.total} color="bg-red-400" />
+            <StatusBar label="Upcoming" count={bookings.upcoming} total={bookings.total} color="bg-blue-500" />
+            <StatusBar label="In-house" count={bookings.inHouse} total={bookings.total} color="bg-green-500" />
+            <StatusBar label="Past" count={bookings.past} total={bookings.total} color="bg-gray-400" />
           </div>
         </div>
 
         {/* Rating Distribution */}
-        <div className="admin-card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Rating Distribution</h3>
-          {reviews.totalReviews > 0 ? (
-            <div className="space-y-3">
-              <RatingBar stars={5} count={reviews.fiveStars} total={reviews.totalReviews} />
-              <RatingBar stars={4} count={reviews.fourStars} total={reviews.totalReviews} />
-              <RatingBar stars={3} count={reviews.threeStars} total={reviews.totalReviews} />
-              <RatingBar stars={2} count={reviews.twoStars} total={reviews.totalReviews} />
-              <RatingBar stars={1} count={reviews.oneStar} total={reviews.totalReviews} />
-            </div>
-          ) : (
-            <p className="text-gray-500 text-sm">No reviews yet.</p>
-          )}
-        </div>
+        {reviews && (
+          <div className="admin-card">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Rating Distribution</h3>
+            {reviews.totalReviews > 0 ? (
+              <div className="space-y-3">
+                <RatingBar stars={5} count={reviews.fiveStars} total={reviews.totalReviews} />
+                <RatingBar stars={4} count={reviews.fourStars} total={reviews.totalReviews} />
+                <RatingBar stars={3} count={reviews.threeStars} total={reviews.totalReviews} />
+                <RatingBar stars={2} count={reviews.twoStars} total={reviews.totalReviews} />
+                <RatingBar stars={1} count={reviews.oneStar} total={reviews.totalReviews} />
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm">No reviews yet.</p>
+            )}
+          </div>
+        )}
       </div>
 
     </div>

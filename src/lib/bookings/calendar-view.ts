@@ -22,6 +22,7 @@ export interface CalendarBookingRow {
   payment_status: string;
   payment_provider?: string | null;
   booking_status: string;
+  booking_group_id?: string | null;
   ref_code?: string | null;
   paid_at?: string | null;
   created_at?: string | null;
@@ -47,6 +48,7 @@ export function toCalendarRow(r: Record<string, unknown>): CalendarBookingRow {
     payment_status: s("payment_status") ?? "unpaid",
     payment_provider: s("payment_provider"),
     booking_status: s("booking_status") ?? "confirmed",
+    booking_group_id: s("booking_group_id"),
     ref_code: s("ref_code"),
     paid_at: s("paid_at"),
     created_at: s("created_at"),
