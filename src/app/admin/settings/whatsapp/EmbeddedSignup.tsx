@@ -33,12 +33,15 @@ interface SessionInfo {
   event?: string;
 }
 
-export function EmbeddedSignup() {
+/** With `currentNumber` (WhatsApp is connected) this is the "Connect a different number" card. */
+export function EmbeddedSignup({ currentNumber }: { currentNumber?: string }) {
   const router = useRouter();
   const [sdkReady, setSdkReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
   const [newNumber, setNewNumber] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [done, setDone] = useState<{ phone: string; same: boolean } | null>(null);
   const sessionInfoRef = useRef<SessionInfo | null>(null);
 
   const appId = process.env.NEXT_PUBLIC_WHATSAPP_APP_ID;
@@ -86,6 +89,8 @@ export function EmbeddedSignup() {
     }
   }
 
+  const stillConnected = currentNumber ? ` ${currentNumber} is still connected and keeps working.` : "";
+
   async function handleConnect() {
     if (!window.FB || !configId) return;
 
@@ -100,7 +105,7 @@ export function EmbeddedSignup() {
         const code = response.authResponse?.code;
         if (!code) {
           setConnecting(false);
-          setError("Signup was cancelled or failed. Please try again.");
+          setError(`Signup was cancelled or failed. Please try again.${stillConnected}`);
           return;
         }
 
@@ -115,7 +120,7 @@ export function EmbeddedSignup() {
         if (!sessionInfo || !wabaId) {
           setConnecting(false);
           setError(
-            "Could not retrieve WhatsApp account details. Please try again."
+            `Could not retrieve WhatsApp account details. Please try again.${stillConnected}`
           );
           return;
         }
@@ -136,18 +141,20 @@ export function EmbeddedSignup() {
             }),
           });
 
+          const data = await res.json();
           if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data.error || "Failed to connect WhatsApp");
+            setError(`${data.error || "Failed to connect WhatsApp."}${stillConnected}`);
+          } else if (currentNumber) {
+            setConfirming(false);
+            setDone({ phone: data.displayPhone || "the new number", same: data.sameNumber });
           }
-
-          router.refresh();
-        } catch (err) {
-          setError(
-            err instanceof Error ? err.message : "Failed to connect WhatsApp"
-          );
+          if (!res.ok || currentNumber) setConnecting(false);
+        } catch {
+          // No readable answer: the save may or may not have happened, so don't claim either.
+          setError("We did not get an answer from Abeiku. Check the top of this page to see which number is connected.");
           setConnecting(false);
         }
+        router.refresh();
       })(),
       {
         config_id: configId,
@@ -174,51 +181,120 @@ export function EmbeddedSignup() {
     <div className="admin-card">
       <Script
         src="https://connect.facebook.net/en_US/sdk.js"
-        onLoad={handleSdkLoad}
+        // onReady, not onLoad: it also runs when this card mounts again after the SDK has loaded.
+        onReady={handleSdkLoad}
         strategy="lazyOnload"
       />
 
-      <h3 className="text-lg font-semibold text-gray-900 mb-1">
-        Connect WhatsApp
-      </h3>
-      <p className="text-sm text-gray-500 mb-4">
-        Sign in with Facebook to connect your WhatsApp Business number. If you
-        already use the WhatsApp Business app, choose to connect your existing
-        number: you can keep chatting from the app while Abeiku sends templates.
-        Keep the app open on your phone while it syncs.
-      </p>
+      {currentNumber ? (
+        <>
+          <h3 className="text-lg font-semibold text-gray-900 mb-1">
+            Change number
+          </h3>
+          {done && (
+            <div role="status" className="admin-success mb-4 space-y-1">
+              {done.same ? (
+                <p>{done.phone} is the number already connected. We refreshed its connection; nothing else changed.</p>
+              ) : (
+                <>
+                  <p>{done.phone} is now connected.</p>
+                  <p>Booking alert templates must be approved again on the new number.</p>
+                </>
+              )}
+            </div>
+          )}
+          {confirming ? (
+            <>
+              <p className="text-sm font-medium text-gray-900 mb-2">
+                Connect a different number instead of {currentNumber}?
+              </p>
+              <ul className="list-disc pl-5 text-sm text-gray-600 space-y-1 mb-4">
+                <li>{currentNumber} keeps working here until the new number is connected.</li>
+                <li>After that, new messages to {currentNumber} no longer show in Abeiku.</li>
+                <li>Chats already in Abeiku stay.</li>
+              </ul>
+              <p className="text-sm text-gray-600 mb-4">
+                Have the phone with the new number ready, with the WhatsApp
+                Business app open. Choose to connect your existing number and
+                scan the QR code with that phone.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  onClick={handleConnect}
+                  disabled={!sdkReady || connecting}
+                  className="admin-btn-primary"
+                >
+                  {connecting ? "Connecting..." : !sdkReady ? "Loading..." : "Continue"}
+                </button>
+                <button
+                  onClick={() => {
+                    setConfirming(false);
+                    setError("");
+                  }}
+                  disabled={connecting}
+                  className="admin-btn-secondary"
+                >
+                  Keep current number
+                </button>
+              </div>
+            </>
+          ) : (
+            <button
+              onClick={() => {
+                setConfirming(true);
+                setDone(null);
+              }}
+              className="admin-btn-secondary"
+            >
+              Connect a different number
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <h3 className="text-lg font-semibold text-gray-900 mb-1">
+            Connect WhatsApp
+          </h3>
+          <p className="text-sm text-gray-500 mb-4">
+            Sign in with Facebook to connect your WhatsApp Business number. If you
+            already use the WhatsApp Business app, choose to connect your existing
+            number: you can keep chatting from the app while Abeiku sends templates.
+            Keep the app open on your phone while it syncs.
+          </p>
 
-      <label className="flex items-start gap-2 text-sm text-gray-700 mb-2">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={newNumber}
-          onChange={(e) => setNewNumber(e.target.checked)}
-          disabled={connecting}
-        />
-        This is a new number, not used in any WhatsApp app
-      </label>
-      {newNumber && (
-        <p className="text-sm text-amber-700 mb-4">
-          Warning: leave this off if the number is used in WhatsApp or the
-          WhatsApp Business app on any phone. Connecting it as a new number can
-          log that phone out of the app.
-        </p>
+          <label className="flex items-start gap-2 text-sm text-gray-700 mb-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={newNumber}
+              onChange={(e) => setNewNumber(e.target.checked)}
+              disabled={connecting}
+            />
+            This is a new number, not used in any WhatsApp app
+          </label>
+          {newNumber && (
+            <p className="text-sm text-amber-700 mb-4">
+              Warning: leave this off if the number is used in WhatsApp or the
+              WhatsApp Business app on any phone. Connecting it as a new number can
+              log that phone out of the app.
+            </p>
+          )}
+
+          <button
+            onClick={handleConnect}
+            disabled={!sdkReady || connecting}
+            className="admin-btn-primary"
+          >
+            {connecting
+              ? "Connecting..."
+              : !sdkReady
+                ? "Loading..."
+                : "Connect WhatsApp"}
+          </button>
+        </>
       )}
 
-      <button
-        onClick={handleConnect}
-        disabled={!sdkReady || connecting}
-        className="admin-btn-primary"
-      >
-        {connecting
-          ? "Connecting..."
-          : !sdkReady
-            ? "Loading..."
-            : "Connect WhatsApp"}
-      </button>
-
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
     </div>
   );
 }

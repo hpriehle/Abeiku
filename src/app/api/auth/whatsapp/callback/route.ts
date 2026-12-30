@@ -45,6 +45,26 @@ export async function POST(request: NextRequest) {
           return ((await tokenRes.json()) as { access_token?: string }).access_token || null;
         },
         graph: graphFetch,
+        currentNumber: async () => {
+          const { data, error } = await supabase
+            .from("hotels")
+            .select("whatsapp_access_token,whatsapp_phone_number_id,whatsapp_display_phone")
+            .eq("id", session.hotelId)
+            .single();
+          if (error) throw new Error(`hotel read failed: ${error.message}`);
+          // Connected = has a token, as on the settings page.
+          return data.whatsapp_access_token
+            ? { phoneNumberId: data.whatsapp_phone_number_id, displayPhone: data.whatsapp_display_phone }
+            : null;
+        },
+        usedByAnotherHotel: async (phoneNumberId, displayPhone) => {
+          const match = [`whatsapp_phone_number_id.eq.${JSON.stringify(phoneNumberId)}`];
+          if (displayPhone) match.push(`whatsapp_display_phone.eq.${JSON.stringify(displayPhone)}`);
+          const { data, error } = await supabase
+            .from("hotels").select("id").neq("id", session.hotelId).or(match.join(",")).limit(1);
+          if (error) throw new Error(`number owner read failed: ${error.message}`);
+          return data.length > 0;
+        },
         saveHotel: async (values) =>
           (await supabase.from("hotels").update(values).eq("id", session.hotelId)).error?.message ?? null,
       },
@@ -53,6 +73,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(body, { status });
   } catch (error) {
     console.error("WhatsApp Embedded Signup callback error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json({ error: "Something went wrong in Abeiku and the number was not connected. Please try again." }, { status: 500 });
   }
 }

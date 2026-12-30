@@ -162,6 +162,27 @@ step, and the save then failed on a missing column, losing the token. The callba
    starts only after the save, because each can be started once. The token is never logged or
    returned.
 
+## Connect a different number (2026-12-29)
+
+Settings → WhatsApp of a connected hotel shows the connected number and **Connect a different
+number**: the same signup, after a short confirm. The old number keeps sending and receiving
+until the new one is saved.
+
+- The hotel row changes in one update, only after the code exchange, the Graph lookup and the
+  webhook subscription for the new number all succeeded: token, phone number id, WABA, display
+  phone, `whatsapp_is_on_biz_app`, business id; the old registration pin is cleared. Anything
+  that stops earlier (cancelled, guard, lookup, subscribe, save) leaves the row alone and the page says the
+  old number is still connected.
+- Only a number on the WhatsApp Business app (QR step) can replace a connected one. There is no
+  "new number" box, and the server never calls `/register` for a connected hotel.
+- Same number again: its token is refreshed. A number of another hotel in Abeiku is refused.
+- If the signup sends no phone id and the WhatsApp Business Account holds the old number and one
+  other app number, the other one is taken. With two or more others it stops.
+- Nothing is disconnected at Meta for the old number. After the switch its new messages no longer
+  show in Abeiku; old chats stay, but a reply sent from Abeiku goes out from the new number, so
+  finish those chats in the WhatsApp Business app of the old number.
+- After the switch: get the `booking_alert` template approved on the new number (section 9).
+
 ## Behaviour notes
 
 - **No booking bot.** People at the hotel reply to guests. Incoming messages are stored for
