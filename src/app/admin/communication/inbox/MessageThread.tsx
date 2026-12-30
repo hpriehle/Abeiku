@@ -112,6 +112,8 @@ export function MessageThread({ messages }: { messages: ChatMessage[] }) {
                   </p>
                 )}
 
+                {msg.sender_type === "bot" && <p className="text-[10px] font-medium text-green-800 mb-0.5">Automatic reply</p>}
+
                 {/* Message body */}
                 <p className="text-sm whitespace-pre-wrap break-words">
                   {msg.body ? <FormattedText text={msg.body} /> : `[${msg.message_type}]`}

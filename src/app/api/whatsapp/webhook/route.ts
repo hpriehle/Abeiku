@@ -12,6 +12,7 @@ import { hotelStorage } from "@/lib/hotel-context";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
 import { lastMessageAt, sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
+import { sendAutoReply } from "@/lib/whatsapp/auto-reply";
 import { checkWebhookSignature } from "@/lib/whatsapp/signature";
 import { supabase } from "@/lib/supabase/client";
 import { opsAlert } from "@/lib/ops/alerts";
@@ -104,6 +105,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
+  const autoReplies: (() => Promise<void>)[] = [];
   try {
     const body = JSON.parse(rawBody) as WhatsAppWebhookPayload;
 
@@ -167,7 +169,13 @@ export async function POST(request: NextRequest) {
             // otherwise the message is just stored for the inbox.
             try {
               await processInbound(
-                { ...inboundDeps, onNewChat: (m, phone, name, since) => sendInboxAlert(hotel.slug, m, phone, name, since) },
+                {
+                  ...inboundDeps,
+                  onNewChat: async (m, phone, name, since) => {
+                    if (since === "first") autoReplies.push(() => sendAutoReply(hotel, m, phone));
+                    await sendInboxAlert(hotel.slug, m, phone, name, since);
+                  },
+                },
                 hotel,
                 message as WhatsAppMessage,
                 message.from,
@@ -188,5 +196,8 @@ export async function POST(request: NextRequest) {
     await opsAlert("whatsapp-webhook", "WhatsApp webhook failed", error);
     // Still return 200 so Meta doesn't retry a payload we can't parse
     return NextResponse.json({ status: "ok" });
+  } finally {
+    // Last, so a slow send never holds up storing or alerting another message of this webhook.
+    await Promise.all(autoReplies.map((send) => send()));
   }
 }
