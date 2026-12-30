@@ -18,6 +18,8 @@ export interface LogMessageParams {
   body: string | null;
   rawPayload?: object;
   waMessageId?: string;
+  /** Set when Meta refused the message: no status webhook will come for it. */
+  waFailure?: string;
   senderType: "guest" | "bot" | "admin";
   senderName?: string | null;
   guestState?: string;
@@ -42,6 +44,7 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
     body: params.body,
     raw_payload: params.rawPayload ?? {},
     wa_message_id: params.waMessageId,
+    ...(params.waFailure ? { wa_status: "failed", wa_error: params.waFailure, wa_status_at: new Date().toISOString() } : {}),
     sender_type: params.senderType,
     sender_name: params.senderName,
     guest_state: params.guestState,
