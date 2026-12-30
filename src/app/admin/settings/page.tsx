@@ -58,7 +58,7 @@ function GoogleBusinessLogo({ className }: { className?: string }) {
 
 function InfoTooltip({ text }: { text: string }) {
   return (
-    <span className="relative group/tip">
+    <span className="group/tip">
       <span
         tabIndex={0}
         aria-label={text}
@@ -66,7 +66,7 @@ function InfoTooltip({ text }: { text: string }) {
       >
         i
       </span>
-      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-md w-max max-w-[14rem] whitespace-normal hidden pointer-events-none group-hover/tip:block group-focus-within/tip:block z-10" aria-hidden="true">
+      <span className="absolute bottom-full inset-x-0 mx-auto mb-1.5 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-md w-max max-w-full whitespace-normal hidden pointer-events-none group-hover/tip:block group-focus-within/tip:block z-10" aria-hidden="true">
         {text}
         <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-900" />
       </span>
@@ -100,7 +100,8 @@ function ServiceTile({
       <div className={`w-10 h-10 flex items-center justify-center mb-2 ${comingSoon ? "opacity-60 grayscale" : ""}`}>
         {logo}
       </div>
-      <div className="flex items-center gap-1 mb-3">
+      {/* The tooltip is placed against this row, so it never gets wider than the tile. */}
+      <div className="relative w-full flex items-center justify-center gap-1 mb-3">
         <h3 className="text-xs font-semibold text-gray-900">{name}</h3>
         <InfoTooltip text={tooltip} />
       </div>
@@ -224,7 +225,7 @@ export default async function SettingsPage({
             <ServiceTile
               logo={<WhatsAppLogo className="w-8 h-8 text-[#25D366]" />}
               name="WhatsApp"
-              tooltip="Send automated messages to guests via WhatsApp"
+              tooltip={botScreens ? "Send automated messages to guests via WhatsApp" : "Read and answer guest messages in your inbox"}
               connected={waConnected}
               statusLabel={waConnected ? "Connected" : "Not configured"}
               href="/admin/settings/whatsapp"

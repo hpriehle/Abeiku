@@ -241,7 +241,8 @@ function BookingFlow({ rooms, hotel }: { rooms: WidgetRoom[]; hotel: WidgetHotel
             }}
             onSelectCheckOut={(d) => {
               setCheckOut(d);
-              setSelectingField(null);
+              // The calendar clears the check-out ("") on a check-in pick: stay open for the next date.
+              if (d) setSelectingField(null);
             }}
             onClose={() => setSelectingField(null)}
             hotelSlug={hotel.slug}
