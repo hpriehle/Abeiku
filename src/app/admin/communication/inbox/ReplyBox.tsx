@@ -1,14 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useMemo } from "react";
 import type { ChatMessage } from "@/lib/db";
 
 export function ReplyBox({
   messages,
   onSend,
+  templatesHref,
 }: {
   messages: ChatMessage[];
   onSend: (message: string) => Promise<void>;
+  templatesHref: string | null;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -43,7 +46,15 @@ export function ReplyBox({
     return (
       <div className="px-4 py-3 border-t border-gray-100 bg-gray-50">
         <p className="text-xs text-gray-500 text-center">
-          24-hour messaging window has closed. Use a template message to re-engage this guest.
+          24-hour messaging window has closed. Use{" "}
+          {templatesHref ? (
+            <Link href={templatesHref} className="font-medium text-[#2D4A3E] underline">
+              a template message
+            </Link>
+          ) : (
+            "a template message"
+          )}{" "}
+          to re-engage this guest.
         </p>
       </div>
     );

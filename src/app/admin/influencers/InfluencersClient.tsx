@@ -61,7 +61,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
   const [data, setData] = useState<AdminData>(initial);
   const [showForm, setShowForm] = useState(false);
   const [issued, setIssued] = useState<IssuedLink | null>(null);
-  const [filter, setFilter] = useState<Filter>("owed");
+  const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
   const [error, setError] = useState("");
 
@@ -271,7 +271,7 @@ export function InfluencersClient({ initial }: { initial: AdminData }) {
             Bookings
           </h2>
           <div className="flex flex-wrap gap-2 text-sm" role="group" aria-label="Show bookings">
-            {(["owed", "all", "unknown"] as const).map((f) => (
+            {(["all", "owed", "unknown"] as const).map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}

@@ -1090,37 +1090,6 @@ export async function upsertOAuthToken(
 
 // --- Admin dashboard queries ---
 
-export interface BookingStats {
-  total: number;
-  confirmed: number;
-  checked_in: number;
-  checked_out: number;
-  cancelled: number;
-  totalRevenue: number;
-  paidRevenue: number;
-}
-
-export async function getBookingStats(hotelId: string): Promise<BookingStats> {
-  const { data, error } = await supabase
-    .from("bookings")
-    .select("booking_status, payment_status, total_price")
-    .eq("hotel_id", hotelId);
-  if (error) throw error;
-
-  const bookings = data ?? [];
-  return {
-    total: bookings.length,
-    confirmed: bookings.filter((b) => b.booking_status === "confirmed").length,
-    checked_in: bookings.filter((b) => b.booking_status === "checked_in").length,
-    checked_out: bookings.filter((b) => b.booking_status === "checked_out").length,
-    cancelled: bookings.filter((b) => b.booking_status === "cancelled").length,
-    totalRevenue: bookings.reduce((sum, b) => sum + (b.total_price ?? 0), 0),
-    paidRevenue: bookings
-      .filter((b) => b.payment_status === "paid")
-      .reduce((sum, b) => sum + (b.total_price ?? 0), 0),
-  };
-}
-
 export interface ReviewStats {
   totalReviews: number;
   averageRating: number;
@@ -1152,42 +1121,11 @@ export async function getReviewStats(hotelId: string): Promise<ReviewStats> {
   };
 }
 
-export async function getAllBookings(
-  hotelId: string,
-  options?: { status?: string; limit?: number; offset?: number }
-): Promise<Booking[]> {
-  let query = supabase
-    .from("bookings")
-    .select("*")
-    .eq("hotel_id", hotelId)
-    .order("created_at", { ascending: false })
-    .limit(options?.limit ?? 50);
-
-  if (options?.status) {
-    query = query.eq("booking_status", options.status);
-  }
-  if (options?.offset) {
-    query = query.range(options.offset, options.offset + (options.limit ?? 50) - 1);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return data ?? [];
-}
-
-export async function getTotalBookingCount(hotelId: string, status?: string): Promise<number> {
-  let query = supabase
-    .from("bookings")
-    .select("id", { count: "exact", head: true })
-    .eq("hotel_id", hotelId);
-
-  if (status) {
-    query = query.eq("booking_status", status);
-  }
-
-  const { count, error } = await query;
-  if (error) throw error;
-  return count ?? 0;
+/** Every booking row of the hotel. Raw rows: calendar blocks can only be told apart in code. */
+export async function getAllBookings(hotelId: string): Promise<Record<string, unknown>[]> {
+  return allRows((from, to) =>
+    supabase.from("bookings").select("*").eq("hotel_id", hotelId).order("id", { ascending: true }).range(from, to)
+  );
 }
 
 export async function getBookingsForMonth(
@@ -1272,6 +1210,19 @@ export async function getConversationCount(hotelId: string): Promise<number> {
     .eq("hotel_id", hotelId);
   if (error) throw error;
   return count ?? 0;
+}
+
+export async function getUnreadMessageCount(hotelId: string): Promise<number> {
+  const rows = await allRows<{ unread_count: number }>((from, to) =>
+    supabase
+      .from("conversations")
+      .select("unread_count")
+      .eq("hotel_id", hotelId)
+      .gt("unread_count", 0)
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
+  return rows.reduce((sum, r) => sum + r.unread_count, 0);
 }
 
 export async function getReferralStats(hotelId: string): Promise<{ totalCodes: number; totalUses: number }> {

@@ -12,6 +12,10 @@ import { ErrorNotice } from "../../useAdminAction";
 const STATE_FILTERS = [
   { value: "", label: "All" },
   { value: "lead", label: "Leads" },
+];
+
+/** Only the booking bot moves a chat into these states. */
+const BOT_STATE_FILTERS = [
   { value: "booking_pending", label: "Pending" },
   { value: "current_guest", label: "Guests" },
   { value: "checked_out", label: "Checked Out" },
@@ -45,9 +49,14 @@ function isLive(dateStr: string | null): boolean {
 export function InboxTab({
   initialConversations,
   initialTotal,
+  botOn,
+  canOpenTemplates,
 }: {
   initialConversations: ConversationListItem[];
   initialTotal: number;
+  botOn: boolean;
+  /** A manager can't open the templates page. */
+  canOpenTemplates: boolean;
 }) {
   const [conversations, setConversations] = useState(initialConversations);
   const [total, setTotal] = useState(initialTotal);
@@ -231,7 +240,7 @@ export function InboxTab({
 
         {/* State filters */}
         <div className="flex gap-1 px-3 py-2 border-b border-gray-100 overflow-x-auto">
-          {STATE_FILTERS.map((f) => (
+          {[...STATE_FILTERS, ...(botOn ? BOT_STATE_FILTERS : [])].map((f) => (
             <button
               key={f.value}
               onClick={() => setStateFilter(f.value)}
@@ -361,7 +370,15 @@ export function InboxTab({
             </div>
 
             {/* Reply box */}
-            <ReplyBox messages={messages} onSend={handleSendReply} />
+            <ReplyBox
+              messages={messages}
+              onSend={handleSendReply}
+              templatesHref={
+                canOpenTemplates && selectedConv
+                  ? `/admin/communication/whatsapp?${new URLSearchParams({ to: selectedConv.phone, name: selectedConv.guest_name ?? "" })}`
+                  : null
+              }
+            />
           </>
         )}
       </div>
