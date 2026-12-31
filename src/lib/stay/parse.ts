@@ -1,0 +1,213 @@
+// What a staying guest's message says: a breakfast time, dietary needs, an arrival time, "same time
+// every morning?", wifi or meals. Pure. Deliberately strict: every word has to be understood, else the
+// whole message is null and a person reads it. A wrong guess here is a wrong breakfast.
+
+export type Asked = "arrival" | "breakfast" | "daily" | null;
+
+export interface Understood {
+  /** "08:00" */
+  breakfast?: string;
+  /** The guest named the day. */
+  day?: "today" | "tomorrow";
+  /** The guest's own words; "" = nothing. */
+  diet?: string;
+  /** "5 PM" or "4 PM to 5 PM" */
+  arrival?: string;
+  daily?: boolean;
+  wifi?: boolean;
+  menu?: boolean;
+  /** Something only a person can answer. */
+  person?: boolean;
+}
+
+const words = (s: string) => new Set(s.split(/\s+/));
+
+const FILLER = words(
+  "am are i i'd i'll i'm we we'd we'll we're would will like want prefer have can could may should be is it it's its that that's this please pls plz " +
+    "thanks thank you ok okay good fine great perfect maybe probably approximately approx roughly hi hello hey tomorrow today morning breakfast " +
+    "time at around about by for the a an and or to in say let's lets just also but so then us me my our all both eat expect hope hopefully " +
+    "yes yeah yep sure works there from between only instead actually rather make change noted",
+);
+const ARRIVAL = words("arrive arriving arrival arrives reach reaching get getting come coming here land landing eta check checkin check-in checking are afternoon evening night tonight late early");
+const FOOD = words(
+  "nut nuts peanut peanuts groundnut groundnuts almonds cashew cashews egg eggs milk dairy cheese butter yoghurt yogurt cream lactose gluten wheat bread flour pork bacon ham " +
+    "sausage sausages beef chicken meat red goat lamb fish seafood shellfish shrimp shrimps prawns crab lobster soy soya sesame sugar salt spice spices spicy pepper chilli chili " +
+    "onion onions garlic tomato tomatoes mushroom mushrooms banana bananas pineapple mango coconut honey oats rice beans avocado coffee caffeine tea alcohol oil food foods",
+);
+const NO_FOOD = words("no not without avoid any or nor and");
+const YES = words("yes yeah yep sure ok okay same every everyday daily fine perfect good great works day days mornings");
+
+const STRONG_DIET = /\b(allerg\w*|intoleran\w*|vegetarians?|vegans?|pescatarians?|halal|kosher|coeliac|celiac|diabetic|diabetes|gluten.?free|(dairy|lactose|nut|sugar).?free|(can't|cant|cannot|can not|don't|dont|doesn't|doesnt|do not|does not|won't) eat)\b/;
+const LIMITS = "((food )?allerg\\w*|(food )?intoleranc\\w*|(dietary |food )?(restrictions?|requirements?|needs))";
+const NO_DIET = new RegExp(`^((no|don't have any|do not have any|without any) ${LIMITS}(( or| and)( no)? ${LIMITS})*|everything|anything)$`);
+const NOTHING = /^(no|nope|nah|none|nothing|nothing at all|not really|no nothing|no thats it|no that's it)$/;
+
+const MEAL = /\b(breakfasts?|lunch|dinner|supper|menu|meals?|food|hungry|eat|drinks?)\b/;
+const REQUEST = /\?|\b(what|what's|whats|when|which|can|could|may|how|want|would|like|need|order|send|bring)\b|\b(i|we)'d\b/;
+const WIFI = /\b(wi-?fi|wi fi|internet|wlan)\b/;
+const WIFI_TROUBLE = /\b(no|not|isn't|isnt|doesn't|doesnt|can't|cant|cannot|won't|wont|don't|dont|slow|down|broken|problems?|issues?|weak|bad|stopped|off|lost|fix|help|again|wrong)\b/;
+const WIFI_ASK = /\?|\b(password|pass|code|details|login|what|what's|whats|need|how|can|could|please)\b/;
+
+const NUMBERS: Record<string, string> = { five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11" };
+
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[–—]/g, "-")
+    .replace(/\b([ap])\.\s?m\b\.?/g, "$1m")
+    .replace(/\bo'?\s?clock\b/g, " ")
+    .replace(/\b(?:12 )?(?:noon|midday)\b/g, "12pm")
+    .replace(/\b(five|six|seven|eight|nine|ten|eleven)\b/g, (w) => NUMBERS[w])
+    .replace(/\bhalf past (\d{1,2})\b/g, "$1:30")
+    .replace(/[^\p{L}\p{N}\s:.,;!?'\-&/~@]/gu, " ")
+    .replace(/[^\S\n]+/g, " ");
+}
+
+const tokens = (s: string) => s.split(/[\s.:!?&/~@-]+/).filter(Boolean);
+const only = (s: string, ...sets: Set<string>[]) => tokens(s.replace(/\bcheck-in\b/g, "checkin")).every((t) => sets.some((set) => set.has(t)));
+
+/** Without the small words around it: "and i'm allergic to nuts please" → "allergic to nuts". */
+function core(s: string): string {
+  const t = s.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+  while (t.length && FILLER.has(t[0])) t.shift();
+  while (t.length && FILLER.has(t[t.length - 1])) t.pop();
+  return t.join(" ");
+}
+
+interface Time {
+  hour: number;
+  minute: number;
+  half?: "am" | "pm";
+}
+
+// A number alone is a time only at the start or after one of these: "we are 4" is people.
+const BEFORE_BARE = /(^|\b(at|around|about|by|say|maybe|like|probably|approximately|approx|roughly|from|between|and|to|or|is|breakfast|time|arrive|arriving|reach|eta)|[-~@&/])\s*$/;
+
+/** The times in a clause, and the clause without them. */
+function takeTimes(clause: string, sentence: boolean): { times: Time[]; rest: string } {
+  const times: Time[] = [];
+  const rest = clause.replace(/(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?\s?(am|pm)?\b(?![:.]?\d)/g, (all, h, m, half, at: number) => {
+    const before = clause.slice(0, at);
+    const after = clause.slice(at + all.length);
+    const bare = !m && !half;
+    if (bare && (!BEFORE_BARE.test(before) || (sentence && !before.trim()) || /^\s*(of|people|persons?|guests?|adults?|kids|children|hours?|hrs?|min)/.test(after))) return all;
+    if (Number(h) > 23 || Number(m ?? 0) > 59) return all;
+    times.push({ hour: Number(h), minute: Number(m ?? 0), half });
+    return " ";
+  });
+  return { times, rest };
+}
+
+const inDay = (hour: number, half: "am" | "pm") => (half === "pm" ? (hour % 12) + 12 : hour % 12);
+
+/** "8 AM", "8:30 AM" */
+export function clockText(hour: number, minute: number): string {
+  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+function breakfastTime(t: Time): string | null {
+  const hour = t.half && t.hour <= 12 ? inDay(t.hour, t.half) : t.hour;
+  return hour >= 5 && hour <= 11 ? `${String(hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}` : null;
+}
+
+function arrivalTime(times: Time[], clause: string): string | null {
+  const said = /\bmorning\b/.test(clause) ? "am" : /\b(afternoon|evening|night|tonight)\b/.test(clause) ? "pm" : undefined;
+  const last = times[times.length - 1].half; // "between 4 and 5pm"
+  const out: string[] = [];
+  for (const t of times) {
+    let hour = t.hour;
+    if (hour <= 12 && hour > 0) {
+      const half = t.half ?? last ?? said ?? (hour <= 7 || hour === 12 ? "pm" : undefined);
+      if (!half) return null; // "around 10": morning or night?
+      hour = inDay(hour, half);
+    }
+    out.push(clockText(hour, t.minute));
+  }
+  return out.join(" to ");
+}
+
+export function parseStayText(text: string, asked: Asked): Understood | null {
+  // A long message says more than an answer.
+  if (text.length > 300) return null;
+  const out: Understood = {};
+  const clauses = normalize(text).split(/[,;!\n]+|\.(?!\d)|(?<=\?)/).map((c) => c.trim()).filter((c) => /[\p{L}\p{N}]/u.test(c));
+  let dietOpen = false; // "allergic to nuts, eggs and milk" goes on after the comma
+
+  for (const clause of clauses) {
+    const inDiet = dietOpen;
+    dietOpen = false;
+    const question = clause.includes("?");
+
+    if (WIFI.test(clause)) {
+      if (WIFI_TROUBLE.test(clause)) out.person = true;
+      else if (WIFI_ASK.test(clause) || tokens(clause).length <= 2) out.wifi = true;
+      else return null;
+      continue;
+    }
+
+    const strong = STRONG_DIET.test(clause);
+    const { times, rest } = takeTimes(clause, strong);
+    const bare = core(rest);
+
+    let diet: string | null = null;
+    if (NO_DIET.test(bare) || (NOTHING.test(bare) && asked === "breakfast")) diet = "";
+    else if (strong) diet = bare;
+    else if (only(rest, FILLER, FOOD, NO_FOOD) && tokens(rest).some((t) => FOOD.has(t)) && (inDiet || /\b(no|not|without|avoid)\b/.test(rest))) diet = bare;
+
+    if (diet !== null) {
+      if (question) {
+        out.person = true; // "do you have vegan food?"
+        continue;
+      }
+      out.diet = [out.diet, diet].filter(Boolean).join(", ");
+      dietOpen = diet !== "";
+    }
+
+    if (!times.length) {
+      if (diet !== null) continue;
+      if (NOTHING.test(bare) && asked === "daily") {
+        if (out.daily === true) return null;
+        out.daily = false;
+      } else if (asked === "daily" && only(rest, FILLER, YES) && tokens(rest).some((t) => YES.has(t))) {
+        if (out.daily === false) return null;
+        out.daily = true;
+      } else if (MEAL.test(clause) && REQUEST.test(clause)) {
+        if (/\b(menu|what|what's|whats|which)\b/.test(clause) && !/\btime\b/.test(clause)) out.menu = true;
+        else out.person = true;
+      } else if (!only(rest, FILLER)) {
+        return null;
+      }
+      continue;
+    }
+
+    const isBreakfast = /\bbreakfast\b/.test(clause);
+    const isArrival = /\b(arriv\w*|reach\w*|eta|land|landing|get there|be there|get in|check.?in\w*|coming|come)\b/.test(clause);
+    if (isBreakfast && isArrival) return null;
+    const arrival = isArrival || (!isBreakfast && asked === "arrival");
+    if (!arrival && !isBreakfast && asked !== "breakfast" && asked !== "daily") return null;
+    if (diet === null && !only(rest, FILLER, ...(arrival ? [ARRIVAL] : []))) {
+      if (!arrival && MEAL.test(clause.replace(/\bbreakfast\b/g, "")) && REQUEST.test(clause)) {
+        out.person = true; // "can we have dinner at 7"
+        continue;
+      }
+      return null;
+    }
+
+    if (arrival) {
+      const at = times.length <= 2 && !out.arrival ? arrivalTime(times, clause) : null;
+      if (!at) return null;
+      out.arrival = at;
+    } else {
+      const at = times.length === 1 && !out.breakfast ? breakfastTime(times[0]) : null;
+      if (!at) return null;
+      out.breakfast = at;
+      if (/\btomorrow\b/.test(clause)) out.day = "tomorrow";
+      else if (/\btoday\b/.test(clause)) out.day = "today";
+    }
+  }
+
+  // "Yes, 9 AM": the same time or a new one? A person reads it.
+  if (out.daily !== undefined && out.breakfast) return null;
+  return Object.keys(out).length ? out : null;
+}
