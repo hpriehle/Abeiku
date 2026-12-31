@@ -30,6 +30,10 @@ Ended holds are remembered (the last 3): their Mobile Money page may still take 
 The report's `source` (`whatsapp_bot` or null) is kept in `referral_booking_events.payload`. `bookings.source` stays
 `aracuya_web`: the calendar sync finds the row by that value.
 
+**A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
+35 minutes, so those look taken: for 40 minutes after that message the bot points to the link in it instead of saying "taken". Asked
+for the link, it sends that same link at any time.
+
 ## "Needs a person"
 
 `handleMessage()` in `src/lib/whatsapp/state-machine.ts` returns `{ kind: "needs_person", reason, bookingId? }` (type `NeedsPerson`) or nothing.
@@ -63,6 +67,8 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 **Starting**
 - Hello {name}, this is Aracuya. Would you like to book a stay? [Book a stay] [See the rooms] [Talk to a person]
 - Hello {name}, we have your request for {Entire House, Fri 8 to Sun 10 January}. *(then the next question)*
+- Hello {name}, we have your request for {the Entire House, Fri 8 to Sun 10 January}. You can pay with this link. [Pay now] *(their own link from the form message)*
+- This is for {the Entire House, Fri 8 to Sun 10 January}. You can pay with this link. [Pay now] *(the same, once we have greeted them)*
 - Hello {name}, you're booked: {stay}. How can we help?
 - You're welcome.
 
@@ -120,8 +126,10 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - Please choose a check-in day from today on, and a checkout day after it.
 
 **The AI's own words** go out only for a question the facts answer (rooms, description, amenities, way there, check-in and
-checkout times). `safeReply()` stops any number or link that is not in those facts, and any talk of prices, free dates, discounts, refunds,
-passwords or meals; a person is asked instead.
+checkout times, and `breakfast_hours` and `house_notes` of the hotel once filled in; never the wifi password). `safeReply()` checks each
+answer: every number, link and telling word must be in those facts, and it never mentions prices, free or open dates, "free", discounts,
+refunds or passwords. A question about something the facts don't mention (children, pets, swimming, transfers, meals…) goes to a person,
+whatever the AI answered. The check knows English only: an answer in another language goes to a person.
 
 ## Try it locally
 

@@ -13,6 +13,7 @@ export const T = {
   // Starting
   welcome: (name: string) => `Hello${name && ` ${name}`}, this is Aracuya. Would you like to book a stay?`,
   form: (name: string, what: string) => `Hello${name && ` ${name}`}, we have your request for ${what}.`,
+  formLink: (lead: string, what: string) => `${lead || `This is for ${what}.`} You can pay with this link.`,
   staying: (name: string, stay: string) => `Hello ${name}, you're booked: ${stay}. How can we help?`,
   thanks: "You're welcome.",
 

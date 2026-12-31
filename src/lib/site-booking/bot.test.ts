@@ -140,6 +140,19 @@ describe("booking in the chat", { timeout: 20_000 }, () => {
     expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
   });
 
+  it("a range whose end has no month, and days alone", async () => {
+    expect(await say("from the 8th of January to the 10th")).toBe("How many guests will stay?");
+    expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
+    tables.conversations[0].context = {};
+    expect(await say("15th to 18th")).toBe("How many guests will stay?");
+    tables.conversations[0].context = {};
+    expect(await say("from the 15th")).toMatch(/^Arriving Fri 15 January\. How many nights/);
+    tables.conversations[0].context = {};
+    await say("book");
+    expect(await say("8th")).toMatch(/^Arriving Fri 8 January\. How many nights/);
+    expect(await say("until the 10th")).toBe("How many guests will stay?");
+    expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
+  });
   it("sold out: says so and offers free dates nearby", async () => {
     site.taken = ["2027-01-08"];
     expect(await say("8 to 10 January")).toBe("Sorry, Fri 8 to Sun 10 January is already taken. These dates are free. Would one of them suit you? [9 Jan to 11 Jan|10 Jan to 12 Jan|Other dates]");
@@ -173,6 +186,12 @@ describe("booking in the chat", { timeout: 20_000 }, () => {
     expect(calls("hold")).toHaveLength(0);
   });
 
+  it("a message the webhook stored already is not stored again", async () => {
+    tables.chat_messages = [{ id: "m1", hotel_id: HOTEL_ID, wa_message_id: "in.stored", direction: "inbound" }];
+    expect((await run({ id: "in.stored", text: { body: "Hi" } })).out).toHaveLength(1);
+    await say("Hello");
+    expect(tables.chat_messages.filter((m) => m.direction === "inbound")).toHaveLength(2);
+  });
   it("the same webhook twice is answered once", async () => {
     await run({ id: "in.same", text: { body: "Hi" } });
     expect((await run({ id: "in.same", text: { body: "Hi" } })).out).toEqual([]);
@@ -383,8 +402,32 @@ describe("someone who filled in the site's form", () => {
   });
   it("sold out by now: says so", async () => {
     form(["there"]);
-    site.taken = ["2027-01-08", "2027-01-09"];
+    site.taken = ["2027-01-08", "2027-01-09"]; // the form is an hour old: no longer their own hold
     expect(await say("yes")).toMatch(/^Hello, we have your request for the Entire House, Fri 8 to Sun 10 January\. Sorry, .* is already taken/);
+  });
+  const LINK = "<https://aracuya.com/reserve/x>";
+  const known = "we have your request for the Entire House, Fri 8 to Sun 10 January.";
+  it("a first message only a person can answer doesn't use up what we know", async () => {
+    form();
+    expect((await ask("Hello, is the booking ok?")).needs).toMatchObject({ kind: "needs_person" });
+    expect(await say("Hi")).toBe(`Hello Ama, ${known} How many guests will stay?`);
+  });
+  it("their own hold is not \"taken\": points to the link they have", async () => {
+    form();
+    vi.setSystemTime(new Date("2027-01-02T11:20:00Z"));
+    site.taken = ["2027-01-08", "2027-01-09"];
+    const text = `Hello Ama, ${known} You can pay with this link. ${LINK}`;
+    expect(await say("Hello")).toBe(text);
+    expect(await say("Hi")).toBe(text);
+    expect(await say("2 guests")).toBe(text);
+    // Other dates are still just taken.
+    expect(await say("9 to 11 January")).toMatch(/^Hello Ama, .* Sorry, Sat 9 to Mon 11 January is already taken/);
+  });
+  it.each(["can you send the link again", "I want to pay"])("%s: their own link, first and later", async (text) => {
+    form();
+    expect(await say(text)).toBe(`Hello Ama, ${known} You can pay with this link. ${LINK}`);
+    await say("Hi");
+    expect(await say(text)).toBe(`This is for the Entire House, Fri 8 to Sun 10 January. You can pay with this link. ${LINK}`);
   });
   it("says they paid on the site: a person checks, with the site's booking ref", async () => {
     form();
@@ -455,10 +498,25 @@ describe("questions and free text", () => {
     meta.fail = true;
     expect((await ask("talk to a person")).needs).toMatchObject({ kind: "needs_person" });
   });
-  it("safeReply: numbers and links only from the facts", () => {
-    expect(safeReply("Check-in is from 3 PM. 😀", "from 3 PM")).toBe("Check-in is from 3 PM.");
-    expect(safeReply("It costs 700.", "from 3 PM")).toBeNull();
-    expect(safeReply("See https://evil.example", "from 3 PM")).toBeNull();
+  const FACTS = "Name: Aracuya. 1 Room sleeps up to 2 guests. Rain shower, Complimentary Wi-Fi. Check-in is from 3 PM.";
+  it.each([
+    "Yes, that weekend is free.", "Yes, the house is open that weekend, come along.", "Yes, you can bring your children.", "Yes, airport transfer can be arranged.",
+    "Yes, the beach is safe for swimming.", "Parking is free of charge.", "Yes, you can.", "It costs 700.", "See https://evil.example", "We have space for you.", "Yes, there is a gym.", "Oui, bien sûr.",
+  ])("safeReply stops: %s", (reply) => expect(safeReply(reply, FACTS)).toBeNull());
+  it("safeReply: lets the facts through, but not for a question about something else", () => {
+    expect(safeReply("Check-in is from 3 PM. 😀", FACTS)).toBe("Check-in is from 3 PM.");
+    expect(safeReply("Yes, there is a rain shower and Wi-Fi.", FACTS)).not.toBeNull();
+    expect(safeReply("Yes, 2 guests can use the room.", FACTS, "Can I bring my dog?")).toBeNull();
+  });
+  it("breakfast hours and house notes are facts once filled in, the wifi password never", async () => {
+    answers("answer", "Breakfast is from 7 to 10 AM.");
+    expect((await ask("When is breakfast?")).needs).toMatchObject({ kind: "needs_person" });
+    Object.assign(tables.hotels[0], { breakfast_hours: "from 7 to 10 AM", house_notes: "Children are welcome.", wifi_password: "sea-breeze" });
+    answers("answer", "Breakfast is from 7 to 10 AM.");
+    expect(await say("When is breakfast?")).toBe("Breakfast is from 7 to 10 AM.");
+    answers("answer", "Yes, children are welcome.");
+    expect(await say("Can we bring our kids?")).toBe("Yes, children are welcome.");
+    expect(ai.mock.calls.at(-1)![1]).not.toContain("sea-breeze");
   });
 });
 

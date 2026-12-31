@@ -56,8 +56,9 @@ interface Draft {
   /** Ended holds, newest first: their pay page may still take money. */
   old?: Hold[];
   /** The newest booking form message already used. */
-  formAt?: string;
-  formRef?: string;
+  form?: { at: string; ref?: string; link?: string; what?: string; checkIn?: string; checkOut?: string };
+  /** "We have your request for …": kept until it has been said. */
+  lead?: string;
   lastId?: string;
 }
 
@@ -98,6 +99,7 @@ const pageUrl = (t: Turn) =>
   `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/booking/dates?${new URLSearchParams({ hotel: t.hotel.slug, phone: t.phone, guests: String(t.d.guests ?? 1), ...(isSimulatorMode() ? { sim: "1" } : {}) })}`;
 
 async function save(t: Turn) {
+  if (t.d.ask || t.d.hold) t.d.lead = undefined;
   const context = { ...t.conversation.context, site: t.d } as ConversationContext;
   await upsertConversation(t.hotel.id, t.phone, { step: t.d.hold ? "payment_pending" : t.d.ask ? STEPS[t.d.ask] : "idle", context });
 }
@@ -148,7 +150,10 @@ export async function handleSiteBooking(hotel: Hotel, phone: string, message: Wh
       }
     }
   }
-  if (!t.d.hold && !t.d.ask && !stay) await readForm(t);
+  if (!t.d.hold && !t.d.ask && !stay) {
+    await readForm(t);
+    if (t.d.checkIn && t.d.checkIn >= today) t.lead = t.d.lead;
+  }
 
   if (!text) return person(t, T.received, `Sent: ${message.type}`, t.d.hold?.bookingId ?? (stay && refOf(stay)));
   if (pressed?.id.startsWith("site_")) return onButton(t, pressed.id.slice(5));
@@ -156,7 +161,7 @@ export async function handleSiteBooking(hotel: Hotel, phone: string, message: Wh
 }
 
 /** Forget the booking in progress, keep what later questions need. */
-const finished = (d: Draft): Draft => ({ lastId: d.lastId, formAt: d.formAt, formRef: d.formRef, old: d.old });
+const finished = (d: Draft): Draft => ({ lastId: d.lastId, form: d.form, old: d.old });
 
 function endHold(t: Turn) {
   const { d } = t;
@@ -178,7 +183,7 @@ async function readForm(t: Turn) {
       if (written.room) d.rooms = SITE_ROOMS.indexOf(written.room) + 1;
       if (written.guests && written.guests <= MAX_GUESTS) d.guests = written.guests;
       if (written.name) d.name = written.name;
-      t.lead = T.form(greetingNameOr(d.name), d.rooms ? what({ rooms: d.rooms, checkIn, checkOut }) : stayDates(checkIn, checkOut));
+      d.lead = T.form(greetingNameOr(d.name), d.rooms ? what({ rooms: d.rooms, checkIn, checkOut }) : stayDates(checkIn, checkOut));
     }
     return;
   }
@@ -194,19 +199,31 @@ async function readForm(t: Turn) {
   if (error) return console.error("[site-booking] form message lookup:", error.message);
   type Payload = { template?: { name?: string; bodyParams?: string[] }; booking_ref?: string } | null;
   const form = data?.find((m) => (m.raw_payload as Payload)?.template?.name === "booking_request_received");
-  if (!form || form.created_at <= (d.formAt ?? "")) return;
+  if (!form || form.created_at <= (d.form?.at ?? "")) return;
 
   const { template, booking_ref } = form.raw_payload as NonNullable<Payload>;
-  const [name = "", rooms = "", dates = ""] = template?.bodyParams ?? [];
+  const [name = "", rooms = "", dates = "", , link] = template?.bodyParams ?? [];
   const read = readDates(dates, String(form.created_at).slice(0, 10));
-  d.formAt = form.created_at;
-  d.formRef = booking_ref;
+  d.form = { at: form.created_at, ref: booking_ref };
   if (!read || typeof read === "string" || !read.checkOut || read.checkIn < today) return;
   Object.assign(d, { checkIn: read.checkIn, checkOut: read.checkOut, guests: undefined, tiers: undefined });
   d.rooms = readRooms(rooms) ?? undefined;
   // The form's own word for "no usable name".
   d.name = name && name !== "there" ? name : undefined;
-  t.lead = T.form(d.name ?? "", `${rooms}, ${stayDates(read.checkIn, read.checkOut)}`);
+  const request = `${rooms}, ${stayDates(read.checkIn, read.checkOut)}`;
+  Object.assign(d.form, { link, what: request, checkIn: read.checkIn, checkOut: read.checkOut });
+  d.lead = T.form(d.name ?? "", request);
+}
+
+/** The site holds a form guest's dates for up to 35 minutes, and the message goes out just after that starts. */
+const FORM_HOLD_MS = 40 * 60_000;
+const isFormStay = (d: Draft) => !!d.form?.link && d.form.checkIn === d.checkIn && d.form.checkOut === d.checkOut;
+const formHolds = (d: Draft) => isFormStay(d) && Date.now() - Date.parse(d.form!.at) < FORM_HOLD_MS;
+
+/** The link the form guest already has: it opens their payment page, or the booking page once the hold is over. */
+async function sendFormLink(t: Turn) {
+  await save(t);
+  await sendCtaUrlButton(t.phone, T.formLink(t.lead ?? "", t.d.form!.what!), B.pay, t.d.form!.link!);
 }
 const greetingNameOr = (name?: string) => (name ? greetingName(name) : "");
 
@@ -290,6 +307,11 @@ async function onText(t: Turn): Promise<Result> {
     const nights = readNights(text, d.ask === "nights");
     if (nights) found.dates = { checkIn: d.checkIn, checkOut: addDays(d.checkIn, nights) };
   }
+  // "Until the 10th" answers how many nights.
+  if (d.ask === "nights" && d.checkIn && !found.dates?.checkOut) {
+    const until = readDates(text, addDays(d.checkIn, 1), true);
+    if (until && typeof until === "object" && !until.checkOut && !/\b(?:from|arriv\w*)\b/i.test(text)) found.dates = { checkIn: d.checkIn, checkOut: until.checkIn };
+  }
   found.guests = readGuests(text, d.ask === "guests") ?? undefined;
   found.rooms = readRooms(text, d.ask === "option") ?? undefined;
   // A question that only mentions guests or rooms ("does 1 room have a bath?") is not a choice.
@@ -356,6 +378,8 @@ async function advance(t: Turn): Promise<Result> {
       return person(t, T.siteDown, `The site did not answer (${free.code}). Wants ${dates}${d.guests ? `, ${d.guests} guests` : ""}`);
     }
     await funnel(t, "dates_entered");
+    // Taken by the guest's own hold on the site.
+    if (!free.tiers.length && formHolds(d)) return sendFormLink(t);
     if (!free.tiers.length) return soldOut(t, lead + T.soldOut(dates));
     d.tiers = free.tiers;
   }
@@ -443,7 +467,7 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
         t.d = finished(d);
         return say(t, T.dropped);
       }
-      return stay ? paidChange(t) : person(t, T.person, asks(t), d.formRef);
+      return stay ? paidChange(t) : person(t, T.person, asks(t), d.form?.ref);
     }
 
     case "change":
@@ -451,11 +475,12 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
       if (d.ask && d.checkIn) {
         return say(t, T.change, [button("site_dates", B.dates), ...(d.guests ? [button("site_guests", B.guests)] : []), ...(d.rooms ? [button("site_cancel", B.cancel)] : [])]);
       }
-      return stay ? paidChange(t) : d.ask || t.lead ? newDates(t) : person(t, T.person, asks(t), d.formRef);
+      return stay ? paidChange(t) : d.ask || t.lead ? newDates(t) : person(t, T.person, asks(t), d.form?.ref);
 
     case "link":
       if (d.hold) return sendLink(t);
-      if (!d.ask && !t.lead) return person(t, T.person, asks(t), (stay && refOf(stay)) ?? d.formRef);
+      if (isFormStay(d)) return sendFormLink(t);
+      if (!d.ask && !t.lead) return person(t, T.person, asks(t), (stay && refOf(stay)) ?? d.form?.ref);
       return advance(t);
 
     case "price":
@@ -520,21 +545,49 @@ const factsOf = async (hotel: Hotel) =>
     `Name: ${hotel.name}. ${T.rooms}`,
     ...(await getHotelRooms(hotel.id)).map((r) => [r.name, r.tagline, r.description, r.size, r.bed_type && `${r.bed_type} bed`, r.amenities?.join(", ")].filter(Boolean).join(". ")),
     // The approved texts carry the site's own check-in and checkout times and the way there.
+    ...Object.entries({ "Breakfast is": "breakfast_hours", "House notes:": "house_notes" }).flatMap(([label, column]) => {
+      // The columns come with docs/go-live-bot-people.sql; before that they are just missing.
+      const value = (hotel as unknown as Record<string, unknown>)[column];
+      return typeof value === "string" && value.trim() ? [`${label} ${value.trim()}`] : [];
+    }),
     `What we send before arrival: ${TEMPLATES.stay_tomorrow.replace(/^.*?\. /, "")}`,
     TEMPLATES.stay_checkout.replace(/^.*?, /, ""),
   ].join("\n");
 
-/** The AI's own words go out only when nothing in them could be made up: no number or link we didn't give it, and no talk of what only the site or a person knows. */
-export function safeReply(reply: string, facts: string): string | null {
+// Words that claim nothing by themselves.
+const PLAIN = new Set(
+  ("a an the and or but so if then is are was were be been being am it its this that these those there here we our ours us you your yours i my me they them their of in on at to from for with by up as about also " +
+    "has have had do does did not no yes can could will would may might should s re ll ve t d m please thanks thank hello hi all each every both some any other than when where what which who how why " +
+    "isn aren don doesn includes offers very more most just only too well around usually time times include offer located location called near find get take between after before during per").split(" ")
+);
+const stem = (word: string) => (word.length > 4 ? word.replace(/(?:ies|ing|ed|es|e|s|y)$/, "") : word.replace(/s$/, ""));
+const words = (text: string) => text.toLowerCase().match(/\p{L}+/gu) ?? [];
+
+/** Things guests ask about that need a fact of their own. */
+const TOPICS = [
+  /wi-?fi|internet/, /breakfast|petit[- ]déjeuner/, /\bmeals?\b|\blunch\b|\bdinner\b|\bfood\b|\beat\b|\bmenu\b|restaurant|\bcook/, /\bpools?\b/, /\bswim/, /\bbeach/, /\bpark(?:ing)?\b/,
+  /\bpets?\b|\bdogs?\b|\bcats?\b/, /\bchild|\bkids?\b|\bbab(?:y|ies)\b|\btoddler|\binfant/, /transfer|airport|shuttle|pick(?:ed)?[- ]?up|\btaxi\b/, /\bsmok/, /\bpart(?:y|ies)\b|\bevents?\b|\bwedding/, /\bsafe/, /\bvisitors?\b/,
+];
+
+/**
+ * The AI's own words go out only when they stay inside the facts: every number, link and telling word must be in
+ * them, and the question may not be about something the facts don't mention. Anything else goes to a person.
+ * shortcut: the word check knows English only, so an answer in another language goes to a person too.
+ */
+export function safeReply(reply: string, facts: string, question = ""): string | null {
   const text = reply.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "").replace(/[ \t]+/g, " ").trim();
   const known = facts.toLowerCase();
   const lower = text.toLowerCase();
   if (!text || text.length > 700) return null;
   if ([...text.matchAll(/\d+/g)].some(([n]) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(facts))) return null;
   if ([...lower.matchAll(/https?:\/\/\S+|www\.\S+/g)].some(([url]) => !known.includes(url.replace(/[).,]+$/, "")))) return null;
-  if (/ghs|gh₵|₵|[$€£]|\bcedis?\b|\bdollars?\b|discount|refund|\bavailab|\bvacan|\bsold out\b|\btaken\b|\bbooked\b|\breserved\b|\bconfirmed\b|disponib|réserv|\bpassword\b|mot de passe|stripe|paystack|just reply|reply here|tell me here/.test(lower)) return null;
-  const topics = [/wi-?fi|internet/, /breakfast|petit[- ]déjeuner/, /\bmeals?\b|\blunch\b|\bdinner\b|\bfood\b|\bmenu\b|restaurant/, /\bpool\b/, /\bparking\b/, /\bpets?\b|\bdogs?\b/, /shuttle|pick-?up|\btaxi\b/];
-  return topics.some((topic) => topic.test(lower) && !topic.test(known)) ? null : text;
+  if (/ghs|gh₵|₵|[$€£]|\bcedis?\b|\bdollars?\b|discount|refund|\bavailab|\bvacan|\bsold out\b|\btaken\b|\bbooked\b|\breserved\b|\bconfirmed\b|\bfree\b|\bopen\b|disponib|réserv|\bpassword\b|mot de passe|stripe|paystack|just reply|reply here|tell me here/.test(lower)) return null;
+  const asked = `${question.toLowerCase()} ${lower}`;
+  if (TOPICS.some((topic) => topic.test(asked) && !topic.test(known))) return null;
+  const given = new Set(words(facts).map(stem));
+  const telling = words(text).filter((word) => !PLAIN.has(word));
+  // "Yes, you can." says nothing we can check.
+  return telling.length && telling.every((word) => given.has(stem(word))) ? text : null;
 }
 
 async function readWithAI(t: Turn): Promise<Result> {
@@ -564,7 +617,7 @@ async function readWithAI(t: Turn): Promise<Result> {
   });
 
   if (ai.intent === "answer") {
-    const reply = safeReply(ai.reply, facts);
+    const reply = safeReply(ai.reply, facts, t.text);
     return reply ? say(t, reply) : unknown();
   }
   if (ai.intent === "unknown") return unknown();
@@ -699,7 +752,7 @@ async function claimsPaid(t: Turn): Promise<Result> {
   }
   if (stay && !d.hold) return say(t, T.confirmed(stayText(stay)));
   if (newest) return tellStatus(t, newest.h, newest.status);
-  return person(t, T.checkingPayment, `Says they paid; the bot knows no booking. ${asks(t)}`, d.formRef);
+  return person(t, T.checkingPayment, `Says they paid; the bot knows no booking. ${asks(t)}`, d.form?.ref);
 }
 
 async function tellStatus(t: Turn, h: Hold, status: SiteStatus): Promise<Result> {
@@ -757,8 +810,8 @@ export async function siteDatesPicked(hotel: Hotel, phone: string, dates: Requir
 
   const free = await siteAvailability(dates.checkIn, dates.checkOut);
   if (!free.ok) return free.code === "invalid" ? { error: T.datesRefused, status: 400 } : { error: T.pageDown, status: 503 };
-  if (!free.tiers.length) return { error: T.pageTaken, status: 409 };
-  Object.assign(d, dates, { tiers: free.tiers });
+  Object.assign(d, dates, { tiers: free.tiers.length ? free.tiers : undefined });
+  if (!free.tiers.length && !formHolds(d)) return { error: T.pageTaken, status: 409 };
   await advance({ hotel, phone, conversation, d, text: "", today });
   return { success: true };
 }

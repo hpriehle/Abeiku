@@ -38,6 +38,24 @@ function comingDay(m: number, d: number, from: string): string | null {
   return null;
 }
 
+/** The first day after `date` with this day of the month. */
+function nextDay(date: string, day: number): string | null {
+  for (let i = 1; i <= 62; i++) if (Number(addDays(date, i).slice(8)) === day) return addDays(date, i);
+  return null;
+}
+
+/** Days without a month: "15th to 18th", "from the 15th"; and "8 to 10" or "8" when we just asked. */
+function readDaysOnly(input: string, asked: boolean): number[] {
+  const text = input.toLowerCase().replace(/[–—]/g, "-").replace(/\bthe\b/g, " ");
+  const nth = "(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s*(?:floor|birthday|time|year|anniversary|room|night|person|guest))";
+  const range = new RegExp(`${nth}${TO}\\D{0,12}?(\\d{1,2})(?:st|nd|rd|th)?(?![\\d/]|\\s*(?:people|guests?|persons?|adults?|child|kids?|rooms?|nights?))`).exec(text) ?? (asked ? new RegExp(`^\\D*${D}${TO}${D}\\D*$`).exec(text) : null);
+  if (range) return [Number(range[1]), Number(range[2])];
+  const one =
+    new RegExp(`${asked ? "" : "\\b(?:from|on|arriv\\w*|start\\w*|check(?:ing)?[- ]?in)\\s+(?:on |from )?(?:\\w+day )?\\s*"}${nth}`).exec(text) ??
+    (asked ? /^\W*(?:(?:from|on|arriving|day)\s+)*(\d{1,2})\W*$/.exec(text) : null);
+  return one ? [Number(one[1])] : [];
+}
+
 /** `asked`: we just asked for dates, so "8 to 10" is two days and not something else. */
 export function readDates(input: string, today: string, asked = false): DatesRead {
   const text = input
@@ -51,7 +69,8 @@ export function readDates(input: string, today: string, asked = false): DatesRea
   // A weekday next to a date only repeats it.
   const plain = text.replace(/\b(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?\b/g, " ").replace(/\s+/g, " ");
   const month = (word: string) => MONTHS.indexOf(word.slice(0, 3)) + 1;
-  type Found = { y?: number; m: number; d: number };
+  /** Without a month: the first such day after the one before it. */
+  type Found = { y?: number; m?: number; d: number };
   const found: Found[] = [];
   const year = (y?: string) => (y ? Number(y.length === 2 ? `20${y}` : y) : undefined);
 
@@ -62,8 +81,8 @@ export function readDates(input: string, today: string, asked = false): DatesRea
       "(\\d{1,2})/(\\d{1,2})(?![\\d/])", // 8-9: 08/01
       `${D}${TO}${D} (${M})(?: (\\d{4}))?`, // 10-13: 8 to 10 january
       `(${M}) ${D}${TO}${D}(?! ?(?:${M}|[/\\d]))(?: (\\d{4}))?`, // 14-17: january 8 to 10
-      `${D} ?(${M})(?: (\\d{4}))?`, // 18-20: 8 january
-      `(${M}) ${D}(?: (\\d{4}))?`, // 21-23: january 8
+      `${D} ?(${M})(?: (\\d{4}))?(?:\\s*(?:-|to|till|until|through)\\s*${D}(?! ?(?:${M}|[/.\\d]|people|guests?|persons?|adults?|child|kids?|rooms?|nights?)))?`, // 18-21: 8 january (to 10)
+      `(${M}) ${D}(?: (\\d{4}))?`, // 22-24: january 8
     ].join("|"),
     "g"
   );
@@ -71,24 +90,32 @@ export function readDates(input: string, today: string, asked = false): DatesRea
     if (g[1]) found.push({ y: Number(g[1]), m: Number(g[2]), d: Number(g[3]) });
     else if (g[4]) found.push({ y: year(g[7]), m: Number(g[6]), d: Number(g[4]) });
     else if (g[8]) found.push({ m: Number(g[9]), d: Number(g[8]) });
-    else if (g[10]) found.push({ y: year(g[13]), m: month(g[12]), d: Number(g[10]) }, { y: year(g[13]), m: month(g[12]), d: Number(g[11]) });
-    else if (g[14]) found.push({ y: year(g[17]), m: month(g[14]), d: Number(g[15]) }, { y: year(g[17]), m: month(g[14]), d: Number(g[16]) });
-    else if (g[18]) found.push({ y: year(g[20]), m: month(g[19]), d: Number(g[18]) });
-    else if (g[21]) found.push({ y: year(g[23]), m: month(g[21]), d: Number(g[22]) });
+    else if (g[10]) {
+      const end = month(g[12]);
+      // "30 to 2 February" starts the month before.
+      const start = Number(g[10]) <= Number(g[11]) ? end : end === 1 ? 12 : end - 1;
+      found.push({ y: year(g[13]) && year(g[13])! - (start > end ? 1 : 0), m: start, d: Number(g[10]) }, { y: year(g[13]), m: end, d: Number(g[11]) });
+    } else if (g[14]) found.push({ y: year(g[17]), m: month(g[14]), d: Number(g[15]) }, { d: Number(g[16]) });
+    else if (g[18]) found.push({ y: year(g[20]), m: month(g[19]), d: Number(g[18]) }, ...(g[21] ? [{ d: Number(g[21]) }] : []));
+    else if (g[22]) found.push({ y: year(g[24]), m: month(g[22]), d: Number(g[23]) });
   }
 
   let checkIn: string | null = null;
   let checkOut: string | null = null;
+  const days = found.length ? [] : readDaysOnly(input, asked);
   if (found.length) {
-    const [a, b] = found;
+    const [a, b] = found as [Required<Found>, Found | undefined];
     // "8 January to 10 January 2027": the year belongs to both, one earlier when the stay crosses New Year.
-    if (b?.y && !a.y) a.y = a.m > b.m ? b.y - 1 : b.y;
+    if (b?.y && !a.y) a.y = a.m > b.m! ? b.y - 1 : b.y;
     checkIn = a.y ? isoDate(a.y, a.m, a.d) : comingDay(a.m, a.d, today);
     if (!checkIn) return null;
     if (b) {
-      checkOut = b.y ? isoDate(b.y, b.m, b.d) : comingDay(b.m, b.d, checkIn);
+      checkOut = !b.m ? nextDay(checkIn, b.d) : b.y ? isoDate(b.y, b.m, b.d) : comingDay(b.m, b.d, checkIn);
       if (!checkOut) return null;
     }
+  } else if (days.length) {
+    checkIn = nextDay(addDays(today, -1), days[0]);
+    if (checkIn && days[1]) checkOut = nextDay(checkIn, days[1]);
   } else {
     const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
     const coming = (day: number, from: string) => addDays(from, (day - weekday(from) + 7) % 7);
@@ -103,16 +130,6 @@ export function readDates(input: string, today: string, asked = false): DatesRea
       const day = (g: RegExpMatchArray, from: string) => (g[2] ? coming(DAYS.indexOf(g[2]), from) : g[1] === "tomorrow" ? addDays(today, 1) : today);
       if (words[0]) checkIn = day(words[0], today);
       if (checkIn && words[1]) checkOut = day(words[1], addDays(checkIn, 1));
-      const bare = asked && !words.length ? new RegExp(`^\\D*${D}${TO}${D}\\D*$`).exec(plain) : null;
-      if (bare) {
-        // Days only: this month, or the next one when that day has passed.
-        for (let i = 0; i < 12 && !checkIn; i++) {
-          const first = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 + i, 1));
-          const date = isoDate(first.getUTCFullYear(), first.getUTCMonth() + 1, Number(bare[1]));
-          if (date && date >= today) checkIn = date;
-        }
-        for (let i = 1; checkIn && i <= 31 && !checkOut; i++) if (Number(addDays(checkIn, i).slice(8)) === Number(bare[2])) checkOut = addDays(checkIn, i);
-      }
     }
   }
   if (!checkIn) return null;
@@ -172,6 +189,7 @@ export function readIntent(input: string): Intent | null {
   if (/^(?:never ?mind|forget it|stop)\W*$/.test(text)) return "cancel";
   if (/\b(?:speak|talk|chat) (?:to|with) (?:a |an |the |some)?(?:person|human|someone|somebody|one|manager|owner|agent|staff)|\bcall me\b|\breal person\b/.test(text)) return "person";
   if (/\b(?:change|move|switch|different|other|new|postpone|reschedule)\b.*\b(?:dates?|days?|booking|reservation|rooms?|option|stay)\b|\breschedule\b|\bpostpone\b/.test(text)) return "change";
+  if (/^(?:(?:hi|hello|hey|please|ok(?:ay)?)\W+)*(?:how (?:do|can|should) i|where (?:do|can) i|can i|i(?:'d| would)? (?:want|like|need|am ready)(?: to)?|i'm ready to|ready to|let me)\s+(?:make (?:the |a |my )?payment|pay)\b/.test(text) && !/\b(?:when|arriv\w*|later|cash|there|after|before|until|half|part|deposit|instal\w*)\b/.test(text)) return "link";
   if (/\b(?:send|resend|share|need|where|lost|open|new|another)\b.*\blink\b|\blink\b.*\b(?:again|not work|doesn't work|expired|broken)/.test(text)) return "link";
   if (!question && /\bmomo\b|\bmobile money\b|\bghana(?:ian)? card\b/.test(text)) return "momo";
   if (!question && /\b(?:visa|mastercard|amex|credit card|debit card|other card|another card|foreign card|international card)\b/.test(text)) return "card";

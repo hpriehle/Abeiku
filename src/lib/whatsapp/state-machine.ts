@@ -38,7 +38,7 @@ import {
 import { siteBookingOn } from "@/lib/site-booking/api";
 import { handleSiteBooking, type NeedsPerson } from "@/lib/site-booking/bot";
 import { isSimulatorMode } from "./simulator-context";
-import { logMessage, logEvent } from "./chat-logger";
+import { logMessage, logEvent, messageStored } from "./chat-logger";
 import {
   Conversation,
   ConversationContext,
@@ -128,8 +128,8 @@ export async function handleMessage(message: WhatsAppMessage, senderPhone: strin
     }
   }
 
-  // Log inbound message
-  await logMessage({
+  // Log inbound message, unless the webhook stored it before calling us
+  if (!(await messageStored(hotelId, message.id))) await logMessage({
     hotelId,
     conversationId: conversation.id,
     phone: senderPhone,

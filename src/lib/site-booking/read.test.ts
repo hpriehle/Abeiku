@@ -18,6 +18,21 @@ describe("readDates", () => {
     ["2027-01-08 2027-01-10", range("2027-01-08", "2027-01-10")],
     ["8 January for 3 nights", range("2027-01-08", "2027-01-11")],
     ["1 January", range("2028-01-01")],
+    ["from the 8th of January to the 10th", range("2027-01-08", "2027-01-10")],
+    ["8 January till 10", range("2027-01-08", "2027-01-10")],
+    ["30th January to the 2nd", range("2027-01-30", "2027-02-02")],
+    ["January 30 to 2", range("2027-01-30", "2027-02-02")],
+    ["28 to 2 March", range("2027-02-28", "2027-03-02")],
+    ["30 to 2 January", range("2027-12-30", "2028-01-02")],
+    ["8 January to 10 February", range("2027-01-08", "2027-02-10")],
+    ["8 January - 2 guests", range("2027-01-08")],
+    ["15th to 18th", range("2027-01-15", "2027-01-18")],
+    ["Friday the 15th to Monday the 18th", range("2027-01-15", "2027-01-18")],
+    ["from the 15th", range("2027-01-15")],
+    ["from the 15th for 3 nights", range("2027-01-15", "2027-01-18")],
+    ["arriving on the 1st", range("2027-02-01")],
+    ["is it on the 1st floor", null],
+    ["it's my 30th birthday", null],
     ["Friday to Sunday", range("2027-01-08", "2027-01-10")],
     ["tomorrow for two nights", range("2027-01-03", "2027-01-05")],
     ["tonight", range("2027-01-02")],
@@ -33,6 +48,10 @@ describe("readDates", () => {
   it("days alone only when we asked", () => {
     expect(readDates("8 to 10", TODAY)).toBeNull();
     expect(readDates("8 to 10", TODAY, true)).toEqual(range("2027-01-08", "2027-01-10"));
+    expect(readDates("8th", TODAY)).toBeNull();
+    expect(readDates("8th", TODAY, true)).toEqual(range("2027-01-08"));
+    expect(readDates("the 8", TODAY, true)).toEqual(range("2027-01-08"));
+    expect(readDates("2 people", TODAY, true)).toBeNull();
     expect(readDates("30 to 1", TODAY, true)).toEqual(range("2027-01-30", "2027-02-01"));
   });
 });
@@ -51,5 +70,5 @@ it.each([
   ["cancel my booking", "cancel"], ["what is your cancellation policy?", null], ["can I cancel later?", null], ["don't cancel", null],
   ["I want to change my dates", "change"], ["the link doesn't work", "link"], ["mobile money", "momo"], ["visa card", "card"], ["card", null],
   ["can I talk to someone", "person"], ["how much is it", "price"], ["good morning", "greeting"], ["thanks!", "thanks"], ["yes please", "yes"], ["no", "no"],
-  ["I want to book", "book"], ["can I see photos of the house", "rooms"], ["do you have a pool", null],
+  ["I want to book", "book"], ["I want to pay", "link"], ["Hi, how do I pay?", "link"], ["can I pay later?", null], ["can I see photos of the house", "rooms"], ["do you have a pool", null],
 ])("intent of: %s", (text, intent) => expect(readIntent(text)).toBe(intent));
