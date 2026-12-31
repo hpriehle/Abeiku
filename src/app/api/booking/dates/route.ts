@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
+import { botAnswers, isBookingBotEnabled } from "@/lib/whatsapp/inbound";
 import {
   getHotelBySlug,
   getConversation,
@@ -74,8 +74,8 @@ export async function POST(req: NextRequest) {
     }
 
     // F2: part of Abeiku's own WhatsApp booking flow. Off unless the hotel has
-    // the booking bot switched on: no booking is created, no message is sent.
-    if (!isBookingBotEnabled(hotel)) {
+    // the booking bot switched on for this phone (BOT_TEST_PHONES): no booking is created, no message is sent.
+    if (sim ? !isBookingBotEnabled(hotel) : !botAnswers(hotel, String(phone))) {
       return NextResponse.json(
         { error: "Booking through this link is switched off. Please message the hotel on WhatsApp and someone will help you." },
         { status: 403 }

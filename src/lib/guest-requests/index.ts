@@ -4,9 +4,11 @@
 
 import type { Hotel } from "@/lib/db";
 import { hotelStorage } from "@/lib/hotel-context";
+import { addDays } from "@/lib/bookings/calendar-view";
 import { loadStays, guestPhone, type GuestStay } from "@/lib/lifecycle/stays";
 import { opsAlert } from "@/lib/ops/alerts";
 import { handleStayMessage } from "@/lib/stay";
+import { isCourtesy, isProblem, needsNothing } from "@/lib/stay/parse";
 import { supabase } from "@/lib/supabase/client";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { sendText } from "@/lib/whatsapp/client";
@@ -21,9 +23,12 @@ export { botIsQuiet, markNeedsPerson } from "./chats";
 /** hotels columns of docs/go-live-bot-people.sql; undefined before it ran. */
 export type GuestInfoHotel = Hotel & { wifi_name?: string | null; breakfast_hours?: string | null; house_notes?: string | null };
 
+const FEEDBACK = "Thank you for telling us. We've passed it on to our team.";
+const GLAD = "Thank you. We hope to see you again.";
+/** The thanks message is at most this old when we still take what they write as the answer to it. */
+const FEEDBACK_DAYS = 14;
+const BOOKS_AGAIN = /^(book|reserve)\b|\b(want|like|love|need|can|could|may|how|please|is|are|do)\b[^.!]*\b(book|reserve|availab\w*)\b|\d[^.!]*\b(free|available)\b/;
 const PERSON = "A person from our team will answer you here.";
-const PROBLEM =
-  /\b(broken|broke|leak\w*|flood\w*|smell\w*|dirty|noisy|noise|stuck|locked out|emergency|urgent|accident|hurt|injured|sick|ill|doctor|hospital|ambulance|fire|smoke|stolen|theft|robbed|unsafe|snake|cockroach\w*|bugs|problem|complain\w*|refund|(not|isn't|isnt|doesn't|doesnt|won't|wont|stopped) (work|working|turn|open|close|flush)\w*|no (hot )?(water|power|electricity|light|lights|wifi|internet|towels?|key|keys)|(power|light|lights|water|wifi|internet|electricity) (is|are|went|has|have) (gone )?(out|off|down)|help me|need help)\b/;
 const BREAKFAST_HOURS = /^(what time|when|what hours|until when|till when|from when|how late)\b[^?.!]*\bbreakfast\b[^?.!\d]*[?.!]*$/;
 const HOUSE_NOTES = /\b(house|hotel|villa) (rules|notes|info|information)\b|\bwhat are the rules\b/;
 
@@ -67,7 +72,6 @@ export async function answerBooked(hotel: GuestInfoHotel, chat: Conversation, st
   // The stay module answers "The wifi password is …": give it the network's name along with it.
   const forStay: Hotel = {
     ...hotel,
-    whatsapp_booking_bot_enabled: true, // checked by the caller, also for the test phones
     wifi_password: hotel.wifi_password && hotel.wifi_name ? `${hotel.wifi_password}\nNetwork: ${hotel.wifi_name}` : hotel.wifi_password,
   };
   let result: Awaited<ReturnType<typeof handleStayMessage>> = { status: "not_handled" };
@@ -113,10 +117,48 @@ export async function answerBooked(hotel: GuestInfoHotel, chat: Conversation, st
   }
   // The booking bot answers what it does not understand with its menu, so only a hello, a thanks and an
   // answer to its own question go there. Anything else is for a person.
-  if (text && !PROBLEM.test(lower) && (HELLO.test(lower) || needsNoAnswer(message) || (await answersBookingBot(chat, text)))) return false;
+  if (text && !isProblem(text) && (HELLO.test(lower) || needsNoAnswer(message) || (await answersBookingBot(chat, text)))) return false;
   await say(PERSON);
   await requestForManager(hotel, chat, stay, asksText(message), true);
   return true;
+}
+
+/**
+ * The answer to the thanks message, "is there anything we could have done better?", and what they write
+ * right after it. False = nothing was done: something else was said since, or they want to book again. Never throws.
+ */
+export async function answerFeedback(hotel: Hotel, chat: Conversation, message: WhatsAppMessage): Promise<boolean> {
+  try {
+    const text = textOf(message);
+    const lower = text.toLowerCase();
+    if (message.interactive || HELLO.test(lower) || BOOKS_AGAIN.test(lower)) return false;
+    const { data, error } = await supabase
+      .from("chat_messages")
+      .select("body, raw_payload")
+      .eq("conversation_id", chat.id)
+      .eq("direction", "outbound")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (error) throw new Error(error.message);
+    // Nothing but our own answers to it since.
+    const last = data?.find((m) => ![FEEDBACK, GLAD, PERSON].includes(m.body));
+    if (last?.raw_payload?.template?.name !== "stay_thanks") return false;
+    const mine = guestPhone(chat.phone);
+    const stay = (await loadStays(hotel.id, addDays(new Date().toISOString().slice(0, 10), -FEEDBACK_DAYS))).findLast((s) => s.phone === mine);
+    if (!stay) return false;
+
+    if (text && (isCourtesy(text) || needsNothing(text) || needsNoAnswer(message))) {
+      await sendBotText(hotel, chat, GLAD);
+      return true;
+    }
+    const asks = text.includes("?");
+    await sendBotText(hotel, chat, asks ? PERSON : FEEDBACK);
+    await requestForManager(hotel, chat, stay, asks || !text ? asksText(message) : `After the stay: "${text.replace(/\s+/g, " ").slice(0, 900)}"`, true);
+    return true;
+  } catch (err) {
+    await opsAlert("guest-request", `An answer to the thanks message of ${hotel.name} was not read`, err);
+    return false;
+  }
 }
 
 /** The booking bot asked for something to type less than 30 minutes ago, and this looks like it: short or with a number, no question. */

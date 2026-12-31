@@ -7,7 +7,7 @@ export interface Time {
   half?: "am" | "pm";
 }
 
-const THANKS = "(?:thanks|thank you|thank u|thx)(?: (?:so|very) much| a lot)?(?: for asking)?";
+const THANKS = "(?:thanks|thank you|thank u|thx)(?: (?:so|very) much| a lot)?(?: for (?:asking|everything))?";
 const POLITE = `(?:please|pls|plz|${THANKS})`;
 const TIME = new RegExp(`^(?:${POLITE} )*(around |about )?(?:(\\d{1,2})(?:[:.]([0-5]\\d))?|([01]\\d|2[0-3])([0-5]\\d)) ?(?:(am|pm)|o'?clock|hrs?)?(?: ${POLITE})*$`);
 
@@ -20,6 +20,8 @@ const NAMES_LIMITS = new RegExp(LIMIT);
 
 const YES = new RegExp(`^(?:yes|yeah|yep|sure|(?:yes )?(?:the )?same(?: time)?(?: every (?:day|morning))?|(?:yes )?every (?:day|morning)|(?:yes )?daily)(?: ${POLITE})*$`);
 const ONLY_NO = new RegExp(`^(?:no|nope)(?: ${THANKS})?$`);
+/** "Do you need anything before you go?" */
+const NOTHING_NEEDED = new RegExp(`^(?:(?:no|nope|nothing|none|(?:we |i )?(?:don't|dont|do not) need anything|(?:not )?(?:at all|for now)|(?:it's |we're |we are |i'm |i am )?all (?:good|set|fine|ok|okay)|(?:we're|we are|i'm|i am) (?:good|fine|ok|okay)|${POLITE}) ?)+$`);
 const GREETING = "(?:hi|hello|hey|good ?(?:morning|afternoon|evening|night|day))(?: there| dan)?";
 const COURTESY = new RegExp(`^(?:(?:${GREETING}|${POLITE}|ok|okay|great|perfect|noted|cool|nice|lovely)(?: |$))*$`);
 
@@ -52,6 +54,9 @@ export function bareYesNo(text: string): boolean | null {
   const s = plain(text);
   return YES.test(s) ? true : ONLY_NO.test(s) ? false : null;
 }
+
+/** They need nothing: "no thank you", "no, all good". */
+export const needsNothing = (text: string) => NOTHING_NEEDED.test(plain(text)) && !isCourtesy(text);
 
 /** Only a greeting, thanks or ok. */
 export const isCourtesy = (text: string) => COURTESY.test(plain(text));
@@ -122,3 +127,34 @@ export function question(text: string): Question | null {
 
 /** Names a diet or an allergy: kept with the stay whatever we asked. */
 export const namesDiet = (text: string) => DIET.test(text.toLowerCase().replace(/[’‘`]/g, "'"));
+
+export const PROBLEM =
+  /\b(broken|broke|leak\w*|flood\w*|smell\w*|dirty|noisy|noise|stuck|locked out|emergency|urgent|accident|hurt|injured|sick|ill|doctor|hospital|ambulance|fire|smoke|stolen|theft|robbed|unsafe|snake|cockroach\w*|bugs|problem|complain\w*|refund|(not|isn't|isnt|doesn't|doesnt|won't|wont|stopped) (work|working|turn|open|close|flush)\w*|no (hot )?(water|power|electricity|light|lights|wifi|internet|towels?|key|keys)|(power|light|lights|water|wifi|internet|electricity) (is|are|went|has|have) (gone )?(out|off|down)|help me|need help)\b/;
+const HOUSE =
+  "(?:towels?|sheets?|pillows?|blankets?|showers?|toilets?|bathroom|sink|air ?con\\w*|ac|fan|lights|electricity|keys?|doors?|windows?|mosquito\\w*|taxi|cab|car|driver|pick ?up|transfer|airport|luggage|check ?(?:in|out)|beach|pool|tour|canoe|boat|laundry|iron|hair ?dryer|charger|bill|receipt|invoice|clean\\w*|tv)";
+const ABOUT_HOUSE = new RegExp(`\\b${HOUSE}\\b`);
+const HOUSE_LIMIT = new RegExp(
+  `(?:\\b(?:no|not|never|without|cant|dont)|n't)(?: [\\w']+){0,3} ${HOUSE}\\b|\\b${HOUSE} (?:(?:is|are|do|does|did|can|could|will|was|were|has) ?not|\\w+n'?t)\\b`,
+);
+const REACTS = /\bmakes? \w+( \w+)? (sick|ill)\b|\bgives? (me|us|him|her|my \w+)\b|[🥜🥚🥛🌾🦐🦞🦀🐟]/u;
+const DISLIKES = /\b(hates?|dislikes?)\b/;
+const WANTS = /\b(i|we) (also )?(need|want)\b|\b(would|'d) like\b|'d like\b|\b(send|bring|fix|call)\b/;
+const FOR_BREAKFAST = /\d|\b(breakfast|eat|food)\b/;
+
+const lowered = (text: string) => text.toLowerCase().replace(/[’‘`]/g, "'").replace(/\bno problems?\b/g, "");
+const wrong = (s: string) => PROBLEM.test(s.replace(REACTS, " "));
+
+/** Something is wrong: a person has to answer. */
+export const isProblem = (text: string) => wrong(lowered(text));
+
+/** A part of the message says what they don't eat, whatever else is in it. In doubt yes: an allergy must not get lost. */
+export const saysLimit = (text: string) =>
+  lowered(text)
+    .split(/[.,;!?\n]|\b(?:and|but)\b/)
+    .some((s) => DIET.test(s) || REACTS.test(s) || ((LIMITING.test(s) || DISLIKES.test(s)) && !wrong(s) && !HOUSE_LIMIT.test(s)));
+
+/** They want something from us that is no breakfast time and no food they can't eat. */
+export const isRequest = (text: string) => {
+  const s = lowered(text);
+  return ABOUT_HOUSE.test(s) || (WANTS.test(s) && !FOR_BREAKFAST.test(s));
+};

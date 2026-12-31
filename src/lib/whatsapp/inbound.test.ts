@@ -5,6 +5,7 @@ import type { Conversation, WhatsAppMessage } from "./types";
 
 // People and stays have their own tests (src/lib/guest-requests); here nobody replied and nobody is booked.
 vi.mock("@/lib/guest-requests", () => ({
+  answerFeedback: async () => false,
   answerBooked: async () => false,
   asksText: () => "",
   botIsQuiet: async () => false,
