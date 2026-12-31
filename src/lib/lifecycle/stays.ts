@@ -3,7 +3,7 @@
 import type { Hotel } from "@/lib/db";
 import { addDays } from "@/lib/bookings/calendar-view";
 import { supabase } from "@/lib/supabase/client";
-import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
+import { botAnswers, botOnForAll, testPhones } from "@/lib/whatsapp/inbound";
 import { SITE_ROOMS } from "@/lib/whatsapp/site-ref";
 import { normalizePhone } from "@/lib/whatsapp/templates";
 import type { Booking } from "@/lib/whatsapp/types";
@@ -36,9 +36,16 @@ export interface GuestStay {
   rooms: string;
 }
 
-/** Guest messages and answers run only with the global flag AND the hotel's bot switch on. */
-export function stayMessagesOn(hotel: Hotel): boolean {
-  return process.env.LIFECYCLE_CRON_ENABLED === "true" && isBookingBotEnabled(hotel);
+const flagOn = () => process.env.LIFECYCLE_CRON_ENABLED === "true";
+
+/** Guest messages and answers run only with the global flag AND for a phone the bot answers (the hotel's switch, or BOT_TEST_PHONES). */
+export function stayMessagesOn(hotel: Hotel, phone: string): boolean {
+  return flagOn() && botAnswers(hotel, phone);
+}
+
+/** Can any guest of this hotel get them? Who does is up to stayMessagesOn. */
+export function stayMessagesPossible(hotel: Hotel): boolean {
+  return flagOn() && (botOnForAll(hotel) || testPhones().length > 0);
 }
 
 /** "+233 24 123 4567", "0241234567" → "233241234567"; null when it can't be a WhatsApp number. */

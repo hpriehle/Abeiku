@@ -94,7 +94,7 @@ function menuText(hotel: Hotel): string | null {
  */
 export async function handleStayMessage(hotel: Hotel, phone: string, message: WhatsAppMessage): Promise<StayResult> {
   const none: StayResult = { status: "not_handled" };
-  if (!stayMessagesOn(hotel)) return none;
+  if (!stayMessagesOn(hotel, phone)) return none;
   const buttonId = message.interactive?.button_reply?.id;
   const text = (message.text?.body ?? message.button?.text ?? message.interactive?.button_reply?.title ?? "").trim();
   // Any other button belongs to the booking bot.

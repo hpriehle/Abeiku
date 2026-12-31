@@ -67,7 +67,6 @@ export async function answerBooked(hotel: GuestInfoHotel, chat: Conversation, st
   // The stay module answers "The wifi password is …": give it the network's name along with it.
   const forStay: Hotel = {
     ...hotel,
-    whatsapp_booking_bot_enabled: true, // checked by the caller, also for the test phones
     wifi_password: hotel.wifi_password && hotel.wifi_name ? `${hotel.wifi_password}\nNetwork: ${hotel.wifi_name}` : hotel.wifi_password,
   };
   let result: Awaited<ReturnType<typeof handleStayMessage>> = { status: "not_handled" };

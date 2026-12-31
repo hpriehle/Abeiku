@@ -1,7 +1,8 @@
 // The WhatsApp messages a guest gets around a stay: booked, directions the day before, breakfast,
 // checkout, thanks. Sent as approved Meta templates (free text is refused more than 24 h after the
 // guest's last message). One stay_messages row per stay and message keeps it to one send
-// (docs/go-live-stay.sql). Off unless LIFECYCLE_CRON_ENABLED=true and the hotel's bot switch is on.
+// (docs/go-live-stay.sql). Off unless LIFECYCLE_CRON_ENABLED=true and the
+// hotel's bot switch is on; while BOT_TEST_PHONES is set, only those phones get them, switch on or off.
 
 import {
   getConversation,
@@ -18,7 +19,7 @@ import { opsAlert } from "@/lib/ops/alerts";
 import { supabase } from "@/lib/supabase/client";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { sendTemplate } from "@/lib/whatsapp/client";
-import { loadStays, stayMessages, stayMessagesOn, type GuestStay, type StayMessage } from "./stays";
+import { loadStays, stayMessages, stayMessagesOn, stayMessagesPossible, type GuestStay, type StayMessage } from "./stays";
 
 const MAX_ATTEMPTS = 3;
 const SEND_TIMEOUT_MS = 10_000;
@@ -272,13 +273,14 @@ async function runStays(hotel: Hotel, stays: GuestStay[]): Promise<LifecycleResu
 /** Every message due now for the hotel in context. Called by the cron route inside hotelStorage.run(). */
 export async function runLifecycleChecks(): Promise<LifecycleResult> {
   const hotel = getHotel();
-  if (!stayMessagesOn(hotel)) return { sent: {}, failed: 0, skipped: 0, errors: [] };
+  if (!stayMessagesPossible(hotel)) return { sent: {}, failed: 0, skipped: 0, errors: [] };
 
   // Once, the morning after: what the review requests brought.
   if (hotel.google_place_id && new Date().getUTCHours() === 9 && (await needsPostCheckSnapshot(hotel.id))) {
     await snapshotGoogleReviewCount(hotel.id, hotel.google_place_id, "post_check");
   }
-  return runStays(hotel, await loadStays(hotel.id, addDays(now().slice(0, 10), -2)));
+  const stays = await loadStays(hotel.id, addDays(now().slice(0, 10), -2));
+  return runStays(hotel, stays.filter((s) => stayMessagesOn(hotel, s.phone)));
 }
 
 /**
@@ -289,12 +291,12 @@ export async function runLifecycleChecks(): Promise<LifecycleResult> {
 export async function sendStayBooked(hotelId: string, bookingId: string): Promise<LifecycleResult | null> {
   try {
     const hotel = await getHotelById(hotelId);
-    if (!hotel || !stayMessagesOn(hotel)) return null;
+    if (!hotel || !stayMessagesPossible(hotel)) return null;
     const { data, error } = await supabase.from("bookings").select("id, booking_group_id").eq("hotel_id", hotelId).eq("id", bookingId).maybeSingle();
     if (error) throw new Error(error.message);
     const key = data?.booking_group_id ?? data?.id;
     const stay = (await loadStays(hotelId, now().slice(0, 10))).find((s) => s.key === key);
-    if (!stay) return null;
+    if (!stay || !stayMessagesOn(hotel, stay.phone)) return null;
     // Paid just now, whatever the row says when no payment time came with the report.
     stay.booking.paid_at ??= now();
     return await hotelStorage.run({ hotelId, hotel }, () => runStays(hotel, [stay]));
