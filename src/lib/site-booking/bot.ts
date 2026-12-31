@@ -148,7 +148,7 @@ export async function handleSiteBooking(hotel: Hotel, phone: string, message: Wh
       }
     }
   }
-  if (!t.d.hold && !t.d.ask && !stay) await useForm(t);
+  if (!t.d.hold && !t.d.ask && !stay) await readForm(t);
 
   if (!text) return person(t, T.received, `Sent: ${message.type}`, t.d.hold?.bookingId ?? (stay && refOf(stay)));
   if (pressed?.id.startsWith("site_")) return onButton(t, pressed.id.slice(5));
@@ -168,7 +168,7 @@ function endHold(t: Turn) {
 }
 
 /** Someone who filled in the site's form, or sent the site's ready-made text, is not asked again what they wrote there. */
-async function useForm(t: Turn) {
+async function readForm(t: Turn) {
   const { d, today } = t;
   const written = parseSiteMessage(t.text);
   if (written) {

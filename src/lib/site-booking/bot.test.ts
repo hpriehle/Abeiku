@@ -7,9 +7,9 @@ import { HOTEL_ID, meta, paidReport, pay, resetWorld, shown, site, SITE_SECRET, 
 
 process.env.SUPABASE_URL = "http://db.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "k";
-const alertBookingIds = vi.fn(async (..._: unknown[]) => {});
+const alertBookingIds = vi.fn(async (...a: unknown[]) => void a);
 vi.mock("@/lib/alerts", () => ({ alertBookingIds: (...a: unknown[]) => alertBookingIds(...a) }));
-const opsAlert = vi.fn(async (..._: unknown[]) => {});
+const opsAlert = vi.fn(async (...a: unknown[]) => void a);
 vi.mock("@/lib/ops/alerts", () => ({ opsAlert: (...a: unknown[]) => opsAlert(...a) }));
 const ai = vi.fn<(text: string, facts: string, situation: string) => Promise<unknown>>();
 vi.mock("@/lib/ai", () => ({ interpretSiteMessage: (a: string, b: string, c: string) => ai(a, b, c), interpretMessage: vi.fn() }));
@@ -466,7 +466,7 @@ it("docs/bot-pay.md lists every text and button", () => {
   const doc = readFileSync("docs/bot-pay.md", "utf8");
   for (const [key, text] of Object.entries(T)) {
     // Of a text with blanks, the longest fixed part.
-    const fixed = typeof text === "string" ? text : String(text).match(/`([\s\S]*)`/)![1].split(/\$\{(?:[^{}]|\{[^}]*\})*\}|\n/).sort((a, b) => b.length - a.length)[0].trim();
+    const fixed = typeof text === "string" ? text : String(text).match(/`([\s\S]*)`/)![1].split(/\$\{(?:[^{}]|\{[^}]*\})*\}|\\n/).sort((a, b) => b.length - a.length)[0].trim();
     expect(doc, key).toContain(fixed);
   }
   for (const title of Object.values(B)) {
