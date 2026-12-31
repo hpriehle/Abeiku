@@ -78,12 +78,12 @@ function readDaysOnly(input: string, asked: boolean): number[] {
 // Words of someone who books. Any other word makes a message unclear, and then nothing is taken from it without asking.
 const BOOKING_WORDS = new Set(
   ("hi hello hey good morning afternoon evening day days u please pls plz kindly thanks thank you ok okay yes yeah no sure great perfect so just actually instead rather now then also and with i i'm i'd i'll i've we we're we'd we'll us me my our a an the it it's this that these those " +
-    "is are be been do does did can could may might should would will want wants wanna need needs like love prefer look looking hoping planning thinking wondering if possible maybe probably perhaps for to at from on of in by or " +
+    "is am im are be been do does did can could may might should would will want wants wanted wanna need needs like love prefer look looking hoping planning thinking wondering if possible maybe probably perhaps for to at from on of in by or " +
     "book booking books reserve reserving reservation make stay staying spend come coming travel visit arrive arriving arrival checkin start starting get getting have there any anything what what's which about how much price prices rate rates cost costs total per each night nights " +
     "free available availability open vacancy vacancies space room rooms house home villa place hotel property entire whole full all single double date dates option options let let's change move switch take different other another new still sir madam boss dear abeg chale aracuya there's trip here").split(" ")
 );
 /** A time of day, never a date. */
-const CLOCK = /\bat (?:about |around )?\d{1,2}(?:[:.]\d\d)?(?: ?[ap]\.?m\b\.?)?(?![\d/]| ?(?:st|nd|rd|th)\b)|\b(?:(?:around|about|by|from|before|after) )?\d{1,2}(?:[:.]\d\d)? ?[ap]\.?m\b\.?|\b(?:(?:at|around|about|by|before|after) )?(?:noon|midday|midnight)\b/gi;
+const CLOCK = /\bat (?:about |around )?\d{1,2}(?:[:.]\d\d)?(?: ?[ap]\.?m\b\.?)?(?![\d/]| ?(?:st|nd|rd|th)\b| ?(?:(?:-|to|till|until|and) ?\d{1,2} ?)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|\b(?:(?:around|about|by|from|before|after) )?\d{1,2}(?:[:.]\d\d)? ?[ap]\.?m\b\.?|\b(?:(?:at|around|about|by|before|after) )?(?:noon|midday|midnight)\b/gi;
 export const hasClock = (input: string) => input.search(CLOCK) >= 0;
 /** Only after a check-in: alone they name the other end of the stay. */
 const LEAVING = /\b(?:check(?:ing)?[- ]?out|leav(?:e|ing)|depart(?:ing|ure)?|until|till?|through|ending)\b/g;
@@ -129,6 +129,11 @@ function readWeekend(text: string, today: string): Dates | "vague" {
 /** `asked`: we just asked for dates, so "8 to 10" is two days and not something else. */
 export const readDates = (input: string, today: string, asked = false): DatesRead => readStay(input, today, asked).dates;
 
+// "I want to find out about 15 to 17 January": it asks, and "about" is no "roughly".
+const ENQUIRE = "(?:tell me(?: more)?|let me know(?: more)?|know(?: more)?|find(?:ing)? out(?: more)?|found out|ask(?:ed|ing)?|(?:en|in)quir(?:e|ed|ing|y|ies)|hear(?: more)?|check(?:ing)?|(?:more )?(?:info|information|details)|questions?|curious|wonder(?:ed|ing)?|learn(?: more)?)";
+const CONCERNING = new RegExp(`\\b${ENQUIRE} (?:about|on|regarding|concerning)\\b|\\b(?:regarding|concerning)\\b`, "g");
+const ENQUIRES = new RegExp(`\\b(?:(?:want|wants|wanted|wanna|like|love|need|needed|wish|wished|hoping|trying|here|writing|messaging|calling) (?:to )?|(?:am|i'm|im|we're|are|was|just|please|pls) )(?:just )?(?:some )?${ENQUIRE}\\b(?!-?\\s?(?:in|out)\\b)|\\b(?:find out|let me know|(?:en|in)quir(?:e|ing|y|ies)|(?:info|information|details|questions?) (?:about|on|regarding|concerning))\\b`);
+
 /** The dates of a stay, only when the whole date part is understood: a word or number left over makes them "vague". */
 export function readStay(input: string, today: string, asked = false): StayRead {
   let text = ` ${input.toLowerCase()} `
@@ -137,6 +142,7 @@ export function readStay(input: string, today: string, asked = false): StayRead 
     .replace(/\s+/g, " ")
     .replace(/\bcheck(?:ing)?[- ]in\b/g, "checkin")
     .replace(CLOCK, " ")
+    .replace(CONCERNING, " ")
     .replace(/\b(?:how|what) about\b/g, " ")
     .replace(new RegExp(`\\b(?:family|group|party) of ${N}\\b|\\b${N} ${PEOPLE}|\\b(?:we are|we're) ${N}(?= ?[ .,;!?]*$| ?[,.;] )|\\b(?:just|only) me\\b|\\b(?:me and )?my (?:wife|husband|partner|girlfriend|boyfriend|friend)(?: and (?:i|me))?\\b|\\bcouple\\b`, "g"), " ¤ ");
   const many = readFor(text);
@@ -175,12 +181,12 @@ export function readStay(input: string, today: string, asked = false): StayRead 
   }
   if (found.bad) return result(found.bad, rest, numbers);
   rest = checkOut ? rest.replace(LEAVING, " ") : rest;
-  if (VAGUE.test(rest) || rest.search(LEAVING) >= 0 || /\d/.test(rest) || /§ or\b|\bor §|\b(?:about|by|like) §/.test(rest.replace(/\s+/g, " "))) return result("vague", rest, numbers);
+  if (VAGUE.test(rest) || rest.search(LEAVING) >= 0 || /\d/.test(rest) || new RegExp(`§ or\\b|\\bor §|\\b(?:${checkOut ? "" : "about|"}by|like) §`).test(rest.replace(/\s+/g, " "))) return result("vague", rest, numbers);
   if (checkIn < today) return result("past", rest, numbers);
   if (checkOut && nights && nightsBetween(checkIn, checkOut) !== nights) return result("vague", rest, numbers);
   const end = checkOut ?? (nights ? addDays(checkIn, nights) : undefined);
   if (end && end <= checkIn) return result("order", rest, numbers);
-  return result({ checkIn, ...(end ? { checkOut: end } : {}), ...(found.unsure ? { unsure: true } : {}) }, rest, numbers);
+  return result({ checkIn, ...(end ? { checkOut: end } : {}), ...(found.unsure || /\babout +§/.test(rest) ? { unsure: true } : {}) }, rest, numbers);
 }
 const isoOrNull = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) || null;
 
@@ -451,6 +457,7 @@ export function isQuestion(input: string): boolean {
     /[?？]/.test(text) ||
     // "Will Smith" is a name.
     partsOf(input.replace(/[’`]/g, "'").trim()).some((part) => (ASKS.test(part.toLowerCase()) || asksInside(part)) && !/^(?=.*\b(?:Will|May)\b)(?!.*\b(?:Is|Are|Can|Could|Do|Does|It|You|We|I)\b)\p{Lu}[\p{Ll}'-]+(?: \p{Lu}[\p{Ll}'-]+){1,3}\W*$/u.test(part)) ||
+    ENQUIRES.test(text) ||
     /\b(?:(?:do|are|r) (?:you|u)|is there|are there|can (?:i|we|you|u)|could (?:i|we|you|u)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
   );
 }

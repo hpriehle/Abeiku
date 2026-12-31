@@ -581,6 +581,10 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     }
     expect(site.bookings).toHaveLength(step === "held" ? 1 : 0);
   });
+  const ENQUIRIES = [
+    "Pls I wanted to find out about 15 to 17 January", "I want to find out about 15 to 17 January", "I'd like to know about 15 to 17 January", "I am asking about 15 to 17 January",
+    "enquiring about 15 to 17 January", "I need info on 15 to 17 January", "Hello, I have a question about 15 to 17 January", "just checking on 15 to 17 January", "inquiry regarding 15 to 17 January", "let me know about 15 to 17 January", "Hi im asking about 15th to 17th January", "about 15 to 17 January",
+  ];
   const HELD_STEP = ["held", ["8 to 10 January", "2", "entire house", "Ama Mensah", "yes", "momo"], / is held for you for 30 minutes/] as (typeof steps)[number];
   // Anything a guest may ask, whatever the step: nothing in the booking moves, and the answer is never only the step.
   it.each([...steps, HELD_STEP])("at %s: no question changes anything", async (step, before, again) => {
@@ -605,6 +609,7 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     // With an answer of their own: the price, the way to pay, the buttons.
     const answered = [
       ...["", "good day ", "evening ", "morning ", "gud morning ", "my friend ", "boss ", "dear ", "abeg ", "chale ", "hi there ", "helo ", "Good morning my brother ", "ei massa "].map((front) => `${front}is one night possible`), "one night is it possible", "one night possible", "one night can?", "good day can we do 3 nights", "boss will 15 to 17 January be free", "good evening 15 to 17 January available",
+      ...ENQUIRIES.slice(0, -1),
       "is one night possible?", "can we do 3 nights?", "is 15 to 17 January free?", "how much for 15 to 17 January?", "can we be 4 people 8 to 10 January?", "can I book 2 rooms for 15 to 17 January for 3 people?", "can we stay until the 12th?", "We'd like 15 to 17 January for 4. Is breakfast included?", "can I change my dates?", "can we change to 15 to 17 January?",
       "can I cancel my booking?", "can you cancel?", "can I pay by card?", "can I pay with momo?", "how do I pay?", "how much is it?", "how much for 3 nights?", "price for 3 nights", "can I book a room?", "can I see photos of the rooms?", "is 8 January 2026 free?", "yes?", "no?", "3?",
     ];
@@ -615,6 +620,20 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     }
     expect(calls("cancel")).toHaveLength(0);
     expect(site.bookings.map((b) => b.status)).toEqual(step === "held" ? ["hold"] : []);
+  });
+  it.each(ENQUIRIES)("%s: the dates are shown back, not asked for again", async (text) => {
+    for (const before of [[], ["book"], ["8 January"]]) {
+      tables.conversations = [];
+      for (const b of before) await say(b);
+      const { out } = await ask(text);
+      expect(out.at(-1), before.join()).toBe("Do you mean Fri 15 to Sun 17 January? [Yes|Other dates]");
+      expect(draft().checkOut).toBeUndefined();
+    }
+    expect(await say("yes")).toBe("How many guests will stay Fri 15 to Sun 17 January?");
+  });
+  it("roughly a day is still asked back", async () => {
+    await say("book");
+    for (const text of ["around 15 January", "about 15 January", "around 15 to 17 January"]) expect(await say(text), text).toMatch(/^Which exact dates/);
   });
   it("one night asked about: its price or shown back, the stay is not cut", async () => {
     await say("8 January");
