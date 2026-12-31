@@ -10,7 +10,7 @@ import { supabase } from "@/lib/supabase/client";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { sendButtons, sendText } from "@/lib/whatsapp/client";
 import type { ButtonAction, WhatsAppMessage } from "@/lib/whatsapp/types";
-import { clockText, parseStayText, type Asked, type Understood } from "./parse";
+import { arrivalTime, bareNone, bareTime, bareYesNo, breakfastTime, clockText, isCourtesy, namesDiet, question } from "./parse";
 
 /** For the manager alert (template stay_guest_request). */
 export interface StayRequest {
@@ -20,44 +20,64 @@ export interface StayRequest {
 }
 
 export type StayResult =
-  /** Not ours: no paid stay, switched off, or not understood. Nothing was sent or stored. */
+  /** Not ours: no paid stay, switched off, or nothing we asked. Nothing was sent or stored. */
   | { status: "not_handled" }
   /** Answered. `request` is there when the hotel has something to do. */
   | { status: "handled"; request?: StayRequest }
-  /** Only a person can answer (part of) this. What was understood is stored and answered. */
+  /**
+   * A person has to read this. `Wrote: "..."`: the guest was answered. `Asks: "..."`: a question we
+   * have no answer to, nothing was sent, so the caller tells the guest that a person will answer.
+   */
   | { status: "needs_person"; request: StayRequest };
 
 const DAILY_YES = "stay_daily_yes";
 const DAILY_NO = "stay_daily_no";
 const BREAKFAST = "stay_breakfast_";
 const BREAKFAST_BUTTONS: ButtonAction[] = ["7 AM", "8 AM", "9 AM"].map((title) => ({ id: BREAKFAST + title[0], title }));
+const DAILY_BUTTONS: ButtonAction[] = [
+  { id: DAILY_YES, title: "Yes" },
+  { id: DAILY_NO, title: "No" },
+];
+const ASK_TIME = "What time would you like breakfast?";
+const ASK_DAILY = "Same time every morning?";
+const NOTED = "Thank you, noted.";
 
-/** What we asked this guest last; decides what a bare "8" or "no" means. */
-async function lastAsked(stay: GuestStay): Promise<Asked> {
+type Asked =
+  | { about: "arrival" | "daily" }
+  /** `diet`: it asked what they can't eat as well; a later evening's question asks for the time only. */
+  | { about: "breakfast"; diet: boolean; morning: string }
+  | null;
+
+/** The question that is still open for this guest; decides what a bare "8" or "no" means. */
+async function lastAsked({ key, booking: b }: GuestStay, now: Date): Promise<Asked> {
   const { data, error } = await supabase
     .from("stay_messages")
     .select("message, template, created_at")
-    .eq("stay_key", stay.key)
+    .eq("stay_key", key)
     .in("status", ["sent", "sending", "unconfirmed"])
     .order("created_at", { ascending: false })
     .limit(1);
   if (error) throw new Error(error.message);
   const last = data?.[0];
-  const dailyAt = stay.booking.breakfast_daily_asked_at;
-  if (dailyAt && stay.booking.breakfast_daily === null && !stay.booking.breakfast_daily_time && Date.parse(dailyAt) >= Date.parse(last?.created_at ?? dailyAt)) return "daily";
-  if (last?.template?.startsWith("stay_breakfast_next")) return "morning";
-  return last?.message === "tomorrow" ? "arrival" : last?.message === "breakfast" ? "breakfast" : null;
+  const dailyAt = b.breakfast_daily_asked_at;
+  if (dailyAt && b.breakfast_daily === null && !b.breakfast_daily_time && Date.parse(dailyAt) >= Date.parse(last?.created_at ?? dailyAt)) return { about: "daily" };
+  if (last?.message === "tomorrow") return now.toISOString().slice(0, 10) <= b.check_in ? { about: "arrival" } : null;
+  const diet = last?.message === "breakfast";
+  if (!diet && !last?.template?.startsWith("stay_breakfast_next")) return null;
+  const morning = diet ? addDays(b.check_in, 1) : last.message === "checkout" ? b.check_out : last.message.slice("breakfast_".length);
+  // Once that breakfast is over, what they write is about something else.
+  return now.toISOString() < `${morning}T12` ? { about: "breakfast", diet, morning } : null;
 }
 
 const clock = (time: string) => clockText(Number(time.slice(0, 2)), Number(time.slice(3, 5)));
 
 /** The morning a breakfast time is for; null when the guest has left by then. */
-function breakfastDay(b: StayRow, u: Understood, now: Date): string | null {
+function breakfastDay(b: StayRow, time: string, now: Date): string | null {
   const today = now.toISOString().slice(0, 10);
   const day =
     today <= b.check_in
       ? addDays(b.check_in, 1)
-      : u.day === "today" || (!u.day && now.toISOString().slice(11, 16) < u.breakfast!)
+      : now.toISOString().slice(11, 16) < time
         ? today
         : addDays(today, 1);
   return day <= b.check_out ? day : null;
@@ -87,116 +107,129 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   if (!stay) return none;
   const b = stay.booking;
 
+  const time = bareTime(text);
   // The breakfast template's buttons come back as type "button", with their text only.
-  const pressed = message.button || buttonId?.startsWith(BREAKFAST);
-  const asked: Asked = pressed ? "breakfast" : await lastAsked(stay);
-  const u: Understood | null = buttonId === DAILY_YES ? { daily: true } : buttonId === DAILY_NO ? { daily: false } : parseStayText(text, asked);
-  if (!u) return none;
+  const pressed = !!time && (!!message.button || !!buttonId?.startsWith(BREAKFAST));
+  if (message.button && !pressed) return none;
+  const asked = await lastAsked(stay, now);
+  const about = pressed ? "breakfast" : asked?.about;
+  // Still to be asked again: no time for that morning, and the last button is not in the past.
+  const timeOpen =
+    asked?.about === "breakfast" && !b.breakfast_daily_time && (b.breakfast_date ?? "") < asked.morning && now.toISOString() < `${asked.morning}T09`;
 
-  const asks = `asks: "${text.replace(/\s+/g, " ").slice(0, 900)}"`;
-  // The time makes no sense now, but what they can't eat must still reach a person.
-  const unusable: StayResult =
-    u.diet || u.person ? { status: "needs_person", request: { guest: b.guest_name, room: stay.rooms, text: `A${asks.slice(1)}` } } : none;
+  const quoted = `"${text.replace(/\s+/g, " ").slice(0, 900)}"`;
+  const request = (words: string): StayRequest => ({ guest: b.guest_name, room: stay.rooms, text: words });
+  const send = (body: string, buttons?: ButtonAction[]) => reply(hotel, stay, body, buttons);
+  const noted = () => (timeOpen ? send(`${NOTED} ${ASK_TIME}`, BREAKFAST_BUTTONS) : send(NOTED));
 
-  const patch: Partial<StayRow> = {};
-  const replies: string[] = [];
-  const request: string[] = [];
-  let buttons: ButtonAction[] | undefined;
-  let person = u.person ?? false;
-
-  if (u.arrival) {
-    if (today > b.check_in) return unusable; // already here: about something else
-    patch.arrival_time = u.arrival;
-    request.push(`Arrives around ${u.arrival}`);
-    const [, h, half] = /^(\d+)\S* (AM|PM)/.exec(u.arrival)!;
-    const early = (Number(h) % 12) + (half === "PM" ? 12 : 0) < Number(hotel.check_in_time.slice(0, 2));
-    replies.push(early ? `Noted, you arrive around ${u.arrival}, and check-in is from ${clock(hotel.check_in_time)}.` : `See you around ${u.arrival}.`);
+  // 1. A tap, or a message that is nothing but the answer.
+  const daily = buttonId === DAILY_YES ? true : buttonId === DAILY_NO ? false : about === "daily" ? bareYesNo(text) : null;
+  if (daily !== null) {
+    if (!b.breakfast_time) return none;
+    await save(hotel, b, { breakfast_daily: daily, breakfast_daily_time: daily ? b.breakfast_time : null });
+    const words = `Breakfast at ${clock(b.breakfast_time)} ${daily ? "every morning" : `on ${dayText(b.breakfast_date!)} only`}`;
+    await send(`${words.replace(" at ", " is at ")}.`);
+    return { status: "handled", request: request(words) };
   }
 
-  let when = "";
-  // "8 every morning": no need to ask it.
-  const everyMorning = !!u.breakfast && !!u.daily;
-  if (u.breakfast) {
-    const day = breakfastDay(b, u, now);
-    if (!day) return unusable;
+  const breakfast = time && !time.around && (about === "breakfast" || about === "daily") ? breakfastTime(time) : null;
+  const day = breakfast && breakfastDay(b, breakfast, now);
+  if (breakfast && day) {
     // A new time is for that morning only, until they say every morning.
-    Object.assign(patch, { breakfast_time: u.breakfast, breakfast_date: day, breakfast_daily: everyMorning || null, ...(everyMorning && { breakfast_daily_time: u.breakfast }) });
-    when = everyMorning && day < b.check_out ? "every morning" : day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : `on ${dayText(day)}`;
-    request.push(`Breakfast at ${clock(u.breakfast)} ${when === "every morning" ? when : `on ${dayText(day)}`}`);
-  }
-  if (u.daily !== undefined && !everyMorning) {
-    if (!b.breakfast_time) return unusable;
-    patch.breakfast_daily = u.daily;
-    patch.breakfast_daily_time = u.daily ? b.breakfast_time : null;
-    const time = clock(b.breakfast_time);
-    const only = dayText(b.breakfast_date!);
-    request.push(u.daily ? `Breakfast at ${time} every morning` : `Breakfast at ${time} on ${only} only`);
-    replies.push(u.daily ? `Breakfast is at ${time} every morning.` : `Breakfast is at ${time} on ${only} only.`);
+    await save(hotel, b, { breakfast_time: breakfast, breakfast_date: day, breakfast_daily: null });
+    const when = day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : `on ${dayText(day)}`;
+    const body = `Breakfast is at ${clock(breakfast)} ${when}.`;
+    if (await mayAskDaily(b, day, now)) await send(`${body} ${ASK_DAILY}`, DAILY_BUTTONS);
+    else await send(body);
+    return { status: "handled", request: request(`Breakfast at ${clock(breakfast)} on ${dayText(day)}`) };
   }
 
-  const diet = u.diet;
-  if (diet !== undefined) {
-    // Never lose an allergy to a later "no" or to a second one.
-    const known = b.dietary_needs ?? "";
-    patch.dietary_needs = !diet || `; ${known}; `.includes(`; ${diet}; `) ? known : [known, diet].filter(Boolean).join("; ");
-    if (!diet) request.push("no dietary needs");
-    else if (!person) request.push(`diet: "${diet.slice(0, 900)}"`);
-  }
-  // Their words or none at all, never a summary.
-  const dietNote = diet ? (diet.length <= 120 ? `we've noted "${diet}"` : "we've noted what you wrote about food") : "";
-  if (u.breakfast) {
-    replies.push(`Breakfast is at ${clock(u.breakfast)} ${when}${dietNote && `, and ${dietNote}`}.`);
-  } else if (diet !== undefined && asked === "breakfast" && !b.breakfast_time) {
-    replies.push(`${dietNote && `W${dietNote.slice(1)}. `}What time would you like breakfast tomorrow?`);
-    buttons = BREAKFAST_BUTTONS;
-  } else if (diet !== undefined) {
-    replies.push(diet ? `W${dietNote.slice(1)}.` : "Noted, no dietary needs.");
+  const arrival = time && about === "arrival" ? arrivalTime(time) : null;
+  if (arrival) {
+    await save(hotel, b, { arrival_time: arrival });
+    const [, h, half] = /^(\d+)\S* (AM|PM)/.exec(arrival)!;
+    const early = (Number(h) % 12) + (half === "PM" ? 12 : 0) < Number(hotel.check_in_time.slice(0, 2));
+    await send(early ? `Noted, you arrive around ${arrival}, and check-in is from ${clock(hotel.check_in_time)}.` : `See you around ${arrival}.`);
+    return { status: "handled", request: request(`Arrives around ${arrival}`) };
   }
 
-  if (u.wifi) {
-    // The password only once they are due to be here.
-    if (hotel.wifi_password && today >= b.check_in) replies.push(`The wifi password is ${hotel.wifi_password}`);
-    else person = true;
-  }
-  if (u.menu) {
-    const menu = menuText(hotel);
-    if (menu) replies.push(menu);
-    else person = true;
+  const no = bareNone(text);
+  if (no && (no.named || (asked?.about === "breakfast" && asked.diet))) {
+    // Only when nothing is there yet: never lose an allergy to a later "no".
+    const { error } = await supabase.from("bookings").update({ dietary_needs: "", updated_at: now.toISOString() }).eq("hotel_id", hotel.id).eq("id", b.id).is("dietary_needs", null);
+    if (error) throw new Error(error.message);
+    await noted();
+    return { status: "handled", request: request(b.dietary_needs ? `Wrote: ${quoted}` : "No dietary needs") };
   }
 
-  if (Object.keys(patch).length) {
-    const { error } = await supabase
+  if (isCourtesy(text)) {
+    if (timeOpen) await send(ASK_TIME, BREAKFAST_BUTTONS);
+    else if (about === "daily") await send(ASK_DAILY, DAILY_BUTTONS);
+    else if (about === "arrival" && !b.arrival_time) await send("What time do you expect to arrive?");
+    else return none;
+    return { status: "handled" };
+  }
+
+  // 2. A question to us.
+  const q = question(text);
+  const answer = q?.about === "wifi" ? wifiText(hotel, b, today) : q?.about === "menu" ? menuText(hotel) : null;
+  if (q?.alone || (q && !about && !namesDiet(text))) {
+    if (answer) await send(answer);
+    if (answer && q.alone) return { status: "handled" };
+    return !about && q.about === "other" && !/wi-?\s?fi|internet|wlan/i.test(text) ? none : { status: "needs_person", request: request(`Asks: ${quoted}`) };
+  }
+
+  // 3. Anything else is not interpreted: their words are kept, a person reads them, and they get an answer.
+  if (!about && !namesDiet(text)) return none;
+  // "No" to a later evening's "what time?" is no dietary need, and no reason to ask again.
+  if (no && asked?.about === "breakfast") await send(NOTED);
+  else {
+    if (!breakfast && (about !== "arrival" || namesDiet(text))) await keepWords(hotel, b, text);
+    if (answer) await send(answer);
+    await noted();
+  }
+  return { status: "needs_person", request: request(`Wrote: ${quoted}`) };
+}
+
+/** The password only once they are due to be here. */
+const wifiText = (hotel: Hotel, b: StayRow, today: string) => (hotel.wifi_password && today >= b.check_in ? `The wifi password is ${hotel.wifi_password}` : null);
+
+async function save(hotel: Hotel, b: StayRow, patch: Partial<StayRow>): Promise<void> {
+  const { error } = await supabase
+    .from("bookings")
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("hotel_id", hotel.id)
+    .eq("id", b.id);
+  if (error) throw new Error(error.message);
+}
+
+/** Adds the message to dietary_needs, untouched. Two messages at once must not overwrite each other. */
+async function keepWords(hotel: Hotel, b: StayRow, text: string): Promise<void> {
+  for (let tries = 0; tries < 5; tries++) {
+    const { data: row, error } = await supabase.from("bookings").select("dietary_needs, updated_at").eq("hotel_id", hotel.id).eq("id", b.id).single();
+    if (error) throw new Error(error.message);
+    const update = supabase
       .from("bookings")
-      .update({ ...patch, updated_at: now.toISOString() })
+      .update({ dietary_needs: [row.dietary_needs, text].filter(Boolean).join("; "), updated_at: new Date().toISOString() })
       .eq("hotel_id", hotel.id)
       .eq("id", b.id);
-    if (error) throw new Error(error.message);
+    const { data, error: failed } = await (row.updated_at ? update.eq("updated_at", row.updated_at) : update.is("updated_at", null)).select("id");
+    if (failed) throw new Error(failed.message);
+    if (data?.length) return;
   }
+  throw new Error("dietary_needs kept changing");
+}
 
-  // Only with another breakfast to come after this one, and only once: the empty column is the guard.
-  if (u.breakfast && !everyMorning && patch.breakfast_date! < b.check_out && !b.breakfast_daily_asked_at) {
-    const { data } = await supabase
-      .from("bookings")
-      .update({ breakfast_daily_asked_at: now.toISOString() })
-      .eq("id", b.id)
-      .is("breakfast_daily_asked_at", null)
-      .select("id");
-    if (data?.length) {
-      replies.push("Same time every morning?");
-      buttons = [
-        { id: DAILY_YES, title: "Yes" },
-        { id: DAILY_NO, title: "No" },
-      ];
-    }
-  }
-
-  if (replies.length) await reply(hotel, stay, replies.join(" "), buttons);
-
-  if (person) request.push(diet && u.person ? `diet to check: ${asks.slice(6)}` : asks);
-  const words = request.join(", ");
-  const forManager: StayRequest = { guest: b.guest_name, room: stay.rooms, text: words.charAt(0).toUpperCase() + words.slice(1) };
-  if (person) return { status: "needs_person", request: forManager };
-  return request.length ? { status: "handled", request: forManager } : { status: "handled" };
+/** Only with another breakfast to come after this one, and only once: the empty column is the guard. */
+async function mayAskDaily(b: StayRow, day: string, now: Date): Promise<boolean> {
+  if (day >= b.check_out || b.breakfast_daily_asked_at) return false;
+  const { data } = await supabase
+    .from("bookings")
+    .update({ breakfast_daily_asked_at: now.toISOString() })
+    .eq("id", b.id)
+    .is("breakfast_daily_asked_at", null)
+    .select("id");
+  return !!data?.length;
 }
 
 /** Free text is fine here: the guest wrote seconds ago. A failed answer never loses the request. */

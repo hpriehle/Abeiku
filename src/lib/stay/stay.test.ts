@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hotel } from "@/lib/db";
 import type { WhatsAppMessage } from "@/lib/whatsapp/types";
 import { booking, db, fakeFetch, HOTEL, meta, metaError, reset } from "@/lib/lifecycle/fake-db.test-helper";
+import { BARE_NONE, BARE_TIMES, WORDS } from "./sentences.test-helper";
 
 vi.mock("@/lib/supabase/client", () => import("@/lib/lifecycle/fake-db.test-helper"));
 vi.mock("@/lib/ops/alerts", () => ({ opsAlert: async () => {} }));
@@ -41,6 +42,10 @@ afterEach(() => {
   delete process.env.LIFECYCLE_CRON_ENABLED;
 });
 
+const ASK = "What time would you like breakfast? [7 AM|8 AM|9 AM]";
+const SAME = "Same time every morning? [Yes|No]";
+const NOTED = "Thank you, noted.";
+
 describe("breakfast", () => {
   it("1 night: a button is stored and answered, no second question", async () => {
     asked("breakfast");
@@ -50,182 +55,190 @@ describe("breakfast", () => {
     expect(db.tables.chat_messages).toMatchObject([{ sender_type: "bot", wa_message_id: "wamid.1" }]);
   });
 
-  it("3 nights: asks once whether it is the same every morning", async () => {
+  it("3 nights: asks once whether it is the same every morning; one other morning keeps the daily time", async () => {
     asked("breakfast", { check_out: "2027-01-11" });
     await press("7 AM");
     expect(await tap("stay_daily_yes", "Yes")).toMatchObject({ request: { text: "Breakfast at 7 AM every morning" } });
     expect(row()).toMatchObject({ breakfast_time: "07:00", breakfast_daily: true });
-    at("2027-01-09T18:00");
-    await say("breakfast at 9 tomorrow please");
-    // One other morning: 7 AM stays the time for the rest, and "ok" is not a new "every morning".
-    await say("ok thanks");
+    at("2027-01-09T11:59");
+    await say("9");
+    expect(await say("ok thanks")).toEqual({ status: "not_handled" }); // nothing is open any more
     expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10", breakfast_daily: null, breakfast_daily_time: "07:00" });
-    expect(answers()).toEqual([
-      "Breakfast is at 7 AM tomorrow. Same time every morning? [Yes|No]",
-      "Breakfast is at 7 AM every morning.",
-      "Breakfast is at 9 AM tomorrow.",
-    ]);
+    expect(answers()).toEqual([`Breakfast is at 7 AM tomorrow. ${SAME}`, "Breakfast is at 7 AM every morning.", "Breakfast is at 9 AM tomorrow."]);
   });
 
-  it("a typed 'no' answers the question asked last", async () => {
+  it.each([["No", false], ["no thanks", false], ["Yes please", true], ["same time every day", true]])("'Same time every morning?' %s", async (text, daily) => {
     asked("breakfast", { check_out: "2027-01-11" });
     await say("8");
-    await say("No");
-    expect(row()).toMatchObject({ breakfast_daily: false, dietary_needs: null });
-  });
-
-  it("time and diet together; a later 'none' or second need never drops an allergy", async () => {
-    asked("breakfast");
-    expect(await say("8:30, allergic to nuts")).toMatchObject({ request: { text: `Breakfast at 8:30 AM on Sat 9 January, diet: "allergic to nuts"` } });
-    expect(answers()).toEqual(["Breakfast is at 8:30 AM tomorrow, and we've noted \"allergic to nuts\"."]);
-    await say("no eggs");
-    await say("no allergies");
-    expect(row().dietary_needs).toBe("allergic to nuts; no eggs");
-  });
-
-  it.each(["No breakfast please", "I don't eat breakfast"])("no breakfast wanted (%s): a person hears it, nothing is stored or asked", async (text) => {
-    asked("breakfast", { check_out: "2027-01-11" });
-    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: `Asks: "${text}"` } });
-    expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: null });
-    expect(meta.sent).toEqual([]);
-  });
-
-  it("nothing they can't eat is no dietary need", async () => {
-    asked("breakfast", { check_out: "2027-01-11" });
-    expect(await say("There's nothing we can't eat, 8 please")).toMatchObject({ status: "handled", request: { text: "Breakfast at 8 AM on Sat 9 January, no dietary needs" } });
-    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: "" });
-    expect(answers()).toEqual(["Breakfast is at 8 AM tomorrow. Same time every morning? [Yes|No]"]);
-  });
-
-  it("a food limit we can't read goes to a person in full, with the time kept", async () => {
-    asked("breakfast");
-    expect(await say("8am, my son can't have kiwi")).toMatchObject({
-      status: "needs_person",
-      request: { text: `Breakfast at 8 AM on Sat 9 January, diet to check: "8am, my son can't have kiwi"` },
-    });
-    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: "my son can't have kiwi" });
-    expect(answers()).toEqual([`Breakfast is at 8 AM tomorrow, and we've noted "my son can't have kiwi".`]);
-    at("2027-01-09T12:00"); // too late for a breakfast, not for an allergy
-    expect(await say("9am, allergic to nuts")).toMatchObject({ status: "needs_person", request: { text: `Asks: "9am, allergic to nuts"` } });
-  });
-
-  it("diet without a time: asks for the time", async () => {
-    asked("breakfast");
-    await say("We are vegetarian");
-    await say("nothing");
-    expect(answers()).toEqual([
-      "We've noted \"We are vegetarian\". What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]",
-      "What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]",
-    ]);
-  });
-
-  it.each([
-    ["8am, no kiwi", "no kiwi", "08:00", `Breakfast is at 8 AM tomorrow, and we've noted "no kiwi".`],
-    ["veg only", "veg only", null, `We've noted "veg only". What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]`],
-  ])("a food we don't know is kept, told to a person and answered: %s", async (text, diet, time, answer) => {
-    asked("breakfast");
-    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: expect.stringMatching(new RegExp(`diet to check: "${text}"$`, "i")) } });
-    expect(row()).toMatchObject({ dietary_needs: diet, breakfast_time: time });
-    expect(answers()).toEqual([answer]);
-  });
-
-  it("too long to quote: says it is noted, and keeps every word", async () => {
-    asked("breakfast");
-    const text = `We don't eat pork, beef, goat, lamb, ${"shrimps, prawns, crab, lobster, ".repeat(4)}eggs`;
     await say(text);
-    expect(row().dietary_needs).toBe(text);
-    expect(answers()[0]).toMatch(/^We've noted what you wrote about food\. What time/);
+    expect(row()).toMatchObject({ breakfast_daily: daily, breakfast_daily_time: daily ? "08:00" : null, dietary_needs: null });
   });
 
-  it("a later evening's question: a bare no is no breakfast, not 'no dietary needs'; a time is for that morning", async () => {
+  it("'Same time every morning?' answered with something else: kept, answered, not a yes", async () => {
+    asked("breakfast", { check_out: "2027-01-11" });
+    await say("8");
+    await say("ok thanks");
+    await say("Yes, 9am every day");
+    await say("no allergies");
+    expect(row()).toMatchObject({ breakfast_time: "08:00", breakfast_daily: null, dietary_needs: "Yes, 9am every day" });
+    expect(answers().slice(1)).toEqual([SAME, NOTED, NOTED]);
+  });
+
+  it("notes are added, never overwritten, also by a later 'none' or a message at the same moment", async () => {
+    asked("breakfast");
+    await say("allergic to nuts");
+    at("2027-01-08T18:11");
+    await Promise.all([say("no eggs"), say("my son is vegan"), say("no allergies")]);
+    // The manager is not told "no dietary needs" when an allergy is on the booking.
+    expect(await say("no allergies")).toMatchObject({ request: { text: `Wrote: "no allergies"` } });
+    await say("8");
+    await say("no eggs");
+    const kept = String(row().dietary_needs).split("; ");
+    expect(kept[0]).toBe("allergic to nuts");
+    expect(kept.slice(1).sort()).toEqual(["my son is vegan", "no eggs", "no eggs"]);
+    expect(answers().at(-1)).toBe(NOTED); // the time is known by now
+  });
+
+  it("a later evening's question: a bare no is no 'no dietary needs'; a time is for that morning", async () => {
     asked("breakfast_2027-01-10", { check_out: "2027-01-11", breakfast_time: "08:00", breakfast_date: "2027-01-09", breakfast_daily: false, breakfast_daily_asked_at: "2027-01-08T18:10:00Z" });
     Object.assign(db.tables.stay_messages[0], { template: "stay_breakfast_next", created_at: "2027-01-09T18:00:00Z" });
     at("2027-01-09T18:10");
-    expect(await say("No")).toMatchObject({ status: "needs_person", request: { text: `Asks: "No"` } });
+    expect(await say("No")).toMatchObject({ status: "needs_person", request: { text: `Wrote: "No"` } });
     expect(row()).toMatchObject({ dietary_needs: null, breakfast_daily: false });
+    await say("ok thank you for asking, 9am");
     await press("9 AM");
-    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10" });
-    expect(answers()).toEqual(["Breakfast is at 9 AM tomorrow."]);
+    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10", dietary_needs: "ok thank you for asking, 9am" });
+    expect(answers()).toEqual([NOTED, `${NOTED} ${ASK}`, "Breakfast is at 9 AM tomorrow."]);
   });
 
-  it("typed at 6 in the morning means today; after the last breakfast it is not handled", async () => {
+  it("the last evening's checkout message asks for breakfast too", async () => {
+    asked("checkout", { check_in: "2027-01-06" });
+    db.tables.stay_messages[0].template = "stay_breakfast_next_checkout";
+    await say("we leave early");
+    await say("7:30");
+    expect(row()).toMatchObject({ breakfast_time: "07:30", breakfast_date: "2027-01-09", dietary_needs: "we leave early" });
+  });
+
+  it("typed at 6 in the morning means today; a time that has passed is answered, not stored", async () => {
     asked("breakfast");
     at("2027-01-09T06:00");
     expect(await say("8am")).toMatchObject({ request: { text: "Breakfast at 8 AM on Sat 9 January" } });
-    expect(answers()).toEqual(["Breakfast is at 8 AM today."]);
     at("2027-01-09T10:00");
+    expect(await say("9am")).toMatchObject({ status: "needs_person", request: { text: `Wrote: "9am"` } });
+    expect(await press("9 AM")).toMatchObject({ status: "needs_person" });
+    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: null });
+    expect(answers()).toEqual(["Breakfast is at 8 AM today.", NOTED, NOTED]);
+    at("2027-01-09T12:00"); // breakfast is over
     expect(await say("9am")).toEqual({ status: "not_handled" });
+    expect(await say("9am, allergic to nuts")).toMatchObject({ status: "needs_person", request: { text: `Wrote: "9am, allergic to nuts"` } });
   });
-});
 
-it("arrival time", async () => {
-  asked("tomorrow");
-  at("2027-01-07T12:00");
-  expect(await say("around 5pm")).toMatchObject({ request: { text: "Arrives around 5 PM" } });
-  await say("11am");
-  expect(row().arrival_time).toBe("11 AM");
-  expect(answers()).toEqual(["See you around 5 PM.", "Noted, you arrive around 11 AM, and check-in is from 3 PM."]);
-});
-
-describe("wifi and meals come from the hotel's settings", () => {
-  it("missing: needs a person, nothing is sent", async () => {
+  it("only thanks: the open question again, nothing kept", async () => {
     asked("breakfast");
-    expect(await say("What's the wifi password?")).toEqual({
-      status: "needs_person",
-      request: { guest: "Ama Mensah", room: "Entire House", text: `Asks: "What's the wifi password?"` },
-    });
-    expect(await say("What is on the menu?")).toMatchObject({ status: "needs_person" });
-    expect(meta.sent).toEqual([]);
+    for (const text of ["Thank you!", "🙏", "Good evening Dan", "ok 👍🏾"]) expect(await say(text)).toEqual({ status: "handled" });
+    expect(row().dietary_needs).toBeNull();
+    expect(answers()).toEqual([ASK, ASK, ASK, ASK]);
   });
+
+  it("a long message is kept to the last word", async () => {
+    asked("breakfast");
+    const text = `${"We had a long drive.\n".repeat(60)}I am allergic to nuts`;
+    expect(await say(text)).toMatchObject({ status: "needs_person" });
+    expect(row().dietary_needs).toBe(text);
+  });
+});
+
+describe("arrival time", () => {
+  it("bare or with around; the last one counts", async () => {
+    asked("tomorrow");
+    at("2027-01-07T12:00");
+    expect(await say("around 5pm")).toMatchObject({ request: { text: "Arrives around 5 PM" } });
+    await say("11am");
+    expect(row().arrival_time).toBe("11 AM");
+    expect(answers()).toEqual(["See you around 5 PM.", "Noted, you arrive around 11 AM, and check-in is from 3 PM."]);
+  });
+
+  it("anything else goes to a person and is answered; only a diet is kept with the stay", async () => {
+    asked("tomorrow");
+    at("2027-01-07T12:00");
+    for (const text of ["We should get there between 4 and 5pm", "around 10", "No", "5pm but my wife is vegan"]) expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: `Wrote: "${text}"` } });
+    await say("thanks");
+    expect(row()).toMatchObject({ arrival_time: null, breakfast_time: null, dietary_needs: "5pm but my wife is vegan" });
+    expect(answers()).toEqual([NOTED, NOTED, NOTED, NOTED, "What time do you expect to arrive?"]);
+  });
+
+  it("never once breakfast is asked", async () => {
+    asked("breakfast");
+    for (const text of ["around 7pm", "8pm", "around 8", "8am but my wife's vegan and doesn't arrive till later"]) await say(text);
+    expect(row()).toMatchObject({ arrival_time: null, breakfast_time: null });
+    expect(answers()).toEqual(Array(4).fill(`${NOTED} ${ASK}`));
+  });
+});
+
+describe("questions to us", () => {
+  it.each(["What's the wifi password?", "Hi Dan, what is the wifi password? Thanks", "What is on the menu?", "Can we have dinner at 7", "What time is breakfast?", "Is the pool open?", "Can we check out at 2pm?"])(
+    "without an answer in the settings: a person, nothing kept (%s)",
+    async (text) => {
+      asked("breakfast");
+      expect(await say(text)).toEqual({ status: "needs_person", request: { guest: "Ama Mensah", room: "Entire House", text: `Asks: "${text}"` } });
+      expect(row().dietary_needs).toBeNull();
+      expect(meta.sent).toEqual([]); // the caller says that a person will answer
+    },
+  );
 
   it("known: answered, but the password only from arrival day", async () => {
     asked("breakfast");
     const hotel = { ...HOTEL, wifi_password: "sea-breeze", room_service_menu: [{ category: "Lunch", items: [{ name: "Jollof", price: 40 }] }] };
     expect(await say("wifi password please", hotel)).toEqual({ status: "handled" });
     await say("What is on the menu?", hotel);
-    expect(answers()).toEqual(["The wifi password is sea-breeze", "We have Jollof (GHS 40)."]);
+    await say("8am. What is the wifi password?", hotel);
+    expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: "8am. What is the wifi password?" });
+    expect(answers()).toEqual(["The wifi password is sea-breeze", "We have Jollof (GHS 40).", "The wifi password is sea-breeze", `${NOTED} ${ASK}`]);
     at("2027-01-05T10:00");
     expect(await say("Do you have wifi?", hotel)).toMatchObject({ status: "needs_person" });
   });
 
-  it("a clear diet is not 'to check' because of the wifi question next to it", async () => {
+  it.each(["Do you have vegan options?", "Can you make it without kiwi?", "Can I have no nuts", "8 please, is there anything without gluten?", "8am, no nuts. Wifi password?", "8am?"])("may say what they can't eat, or more than the question: kept and answered (%s)", async (text) => {
     asked("breakfast");
-    expect(await say("8am, no nuts. Wifi password?")).toMatchObject({
-      request: { text: `Breakfast at 8 AM on Sat 9 January, diet: "no nuts", asks: "8am, no nuts. Wifi password?"` },
-    });
-  });
-
-  it("keeps the breakfast time when only the rest needs a person", async () => {
-    asked("breakfast");
-    expect(await say("8am. What is the wifi password?")).toMatchObject({
-      status: "needs_person",
-      request: { text: `Breakfast at 8 AM on Sat 9 January, asks: "8am. What is the wifi password?"` },
-    });
-    expect(row().breakfast_time).toBe("08:00");
+    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: `Wrote: "${text}"` } });
+    expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: text });
+    expect(answers()).toEqual([`${NOTED} ${ASK}`]);
   });
 });
 
-describe("not handled", () => {
-  it.each([
-    ["not understood", {}, "The shower is broken"],
-    ["not paid", { payment_status: "unpaid" }, "8am"],
-    ["cancelled", { booking_status: "cancelled" }, "8am"],
-    ["left already", { check_in: "2027-01-01", check_out: "2027-01-02" }, "8am"],
-    ["someone else", { phone: "+233240000002" }, "8am"],
-  ])("%s", async (_, over, text) => {
-    asked("breakfast", over);
+describe("nothing asked", () => {
+  it.each(["No", "8am", "Breakfast at 8 please", "We arrive at 6pm", "The breakfast was great", "Is the pool open?", "Thank you!", "The shower is broken"])("not handled: %s", async (text) => {
+    asked("checkout");
     expect(await say(text)).toEqual({ status: "not_handled" });
     expect(meta.sent).toEqual([]);
   });
 
-  it("'no' after the checkout message is not a diet", async () => {
+  it("an allergy is still kept, a question about meals still reaches a person", async () => {
     asked("checkout");
-    expect(await say("No")).toEqual({ status: "not_handled" });
+    await say("I am allergic to nuts");
+    expect(row().dietary_needs).toBe("I am allergic to nuts");
+    expect(answers()).toEqual([NOTED]);
+    expect(await say("What time is breakfast?")).toMatchObject({ status: "needs_person", request: { text: `Asks: "What time is breakfast?"` } });
+    expect(await say("The wifi is not working")).toMatchObject({ status: "needs_person" });
+  });
+});
+
+describe("not ours", () => {
+  it.each([
+    ["not paid", { payment_status: "unpaid" }],
+    ["cancelled", { booking_status: "cancelled" }],
+    ["left already", { check_in: "2027-01-01", check_out: "2027-01-02" }],
+    ["someone else", { phone: "+233240000002" }],
+  ])("%s", async (_, over) => {
+    asked("breakfast", over);
+    expect(await say("8am")).toEqual({ status: "not_handled" });
+    expect(meta.sent).toEqual([]);
   });
 
   it("another button, or switched off", async () => {
     asked("breakfast");
     expect(await tap("book_again", "Book Again")).toEqual({ status: "not_handled" });
+    expect(await press("Book Again")).toEqual({ status: "not_handled" });
     expect(await say("8am", { ...HOTEL, whatsapp_booking_bot_enabled: false })).toEqual({ status: "not_handled" });
     delete process.env.LIFECYCLE_CRON_ENABLED;
     expect(await say("8am")).toEqual({ status: "not_handled" });
@@ -238,73 +251,29 @@ it("the request reaches the manager even when the answer can't be sent", async (
   expect(await say("8am")).toMatchObject({ status: "handled", request: { text: "Breakfast at 8 AM on Sat 9 January" } });
 });
 
-describe("2 nights, answering the first breakfast question: what is stored and said", () => {
-  const ASK = "What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]";
-  const SAME = "Same time every morning? [Yes|No]";
-  /** [message, stored words, stored time, every morning?] */
-  const rows: [string, string | null, string | null, boolean?][] = [
-    // The guest's own words, whole.
-    ["My boss is allergic to nuts, 8am", "My boss is allergic to nuts", "08:00"],
-    ["My dear wife is allergic to eggs, 9am", "My dear wife is allergic to eggs", "09:00"],
-    ["8am. Madam doesn't eat meat, sir does", "Madam doesn't eat meat, sir does", "08:00"],
-    ["Madam is allergic to nuts", "Madam is allergic to nuts", null],
-    ["Sir cannot eat pork", "Sir cannot eat pork", null],
-    ["Thank you for asking. We are vegan. 9am", "We are vegan", "09:00"],
-    ["8am please sir", null, "08:00"],
-    ["8am, my wife can’t eat eggs", "my wife can’t eat eggs", "08:00"],
-    // No restrictions.
-    ...[
-      "No allergies, thanks for asking", "none, thanks for your concern", "We are good, thank you for asking", "allergies: none", "Allergies - no", "allergic to nothing", "free of allergies",
-      "No allergies to report", "No allergies, thank you for asking", "No, thank you for checking", "No I don't have", "we eat anything and everything", "No allergies thank you for asking",
-    ].map((text): [string, string, null] => [text, "", null]),
-    ["8am. Allergies: none", "", "08:00"],
-    ["No problem at all", "No problem at all", null],
-    // Every time they give.
-    ["8 every morning please", null, "08:00", true],
-    ["9am every day", null, "09:00", true],
-    ["8 every morning", null, "08:00", true],
-    ["8am, every morning", null, "08:00", true],
-    ["8am daily, I'm vegan", "I'm vegan", "08:00", true],
-    ["8am every day please, no nuts", "no nuts", "08:00", true],
-    ["no nuts and 8am every day", "no nuts", "08:00", true],
-    ["8am every day no nuts", "no nuts", "08:00", true],
-    ["We are vegan. Can we have 9?", "We are vegan", "09:00"],
-    ["around 8. my son is 4 and allergic to milk", "my son is 4 and allergic to milk", "08:00"],
-    ["8am. My son is 7 and allergic to milk", "My son is 7 and allergic to milk", "08:00"],
-    ["we are 4 and 1 has a nut allergy, 8am", "we are 4 and 1 has a nut allergy", "08:00"],
-    ["We have 2 kids, 8am", null, "08:00"],
-    ["my son is 4, allergic to milk, 8am", "my son is 4, allergic to milk", "08:00"],
-    ["My best time is 9", null, "09:00"],
-    ["8am is there gluten free bread?", "is there gluten free bread?", "08:00"],
-    ["8 please, is there anything without gluten?", "is there anything without gluten?", "08:00"],
-  ];
-  it.each(rows)("%s", async (text, diet, time, daily = false) => {
-    asked("breakfast", { check_out: "2027-01-10" });
+// Every sentence of the CHECK and FIX files of abeiku-stay-messages and abeiku-stay-diet, and of the parser this replaced.
+describe("what guests wrote in the checks, as the answer to the first breakfast question", () => {
+  const start = (text: string) => {
+    asked("breakfast", { check_out: "2027-01-11" });
     at("2027-01-08T18:05");
-    expect((await say(text)).status).not.toBe("not_handled");
-    expect(row()).toMatchObject({ dietary_needs: diet, breakfast_time: time, breakfast_daily: daily || null, breakfast_daily_time: daily ? time : null });
-    const noted = diet && `e've noted "${diet}"`;
-    const hour = time && `${Number(time.slice(0, 2))} AM`;
-    expect(answers()).toEqual([
-      time ? `Breakfast is at ${hour} ${daily ? "every morning" : "tomorrow"}${noted ? `, and w${noted}` : ""}.${daily ? "" : ` ${SAME}`}` : `${noted ? `W${noted}. ` : ""}${ASK}`,
-    ]);
+    return say(text);
+  };
+
+  it.each(BARE_TIMES)("a bare time: %s", async (text, time) => {
+    await start(text);
+    expect(row()).toMatchObject({ breakfast_time: time, dietary_needs: null, arrival_time: null });
+    expect(answers()).toEqual([expect.stringMatching(/^Breakfast is at .* tomorrow\. Same time every morning\? \[Yes\|No\]$/)]);
   });
 
-  it("a long message is kept to the last word", async () => {
-    asked("breakfast", { check_out: "2027-01-10" });
-    const text = `${"We had a long drive. ".repeat(15)}I am allergic to nuts. Thank you very much for asking us`;
-    await say(text);
-    expect(row().dietary_needs).toBe(text.replace(". Thank you very much for asking us", ""));
+  it.each(BARE_NONE)("a bare no: %s", async (text) => {
+    expect(await start(text)).toMatchObject({ status: "handled", request: { text: "No dietary needs" } });
+    expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: "", arrival_time: null });
+    expect(answers()).toEqual([`${NOTED} ${ASK}`]);
   });
 
-  it("later evening: thanks around the time, and a new need", async () => {
-    asked("breakfast_2027-01-10", { check_out: "2027-01-11" });
-    Object.assign(db.tables.stay_messages[0], { template: "stay_breakfast_next", created_at: "2027-01-09T18:00:00Z" });
-    at("2027-01-09T18:05");
-    await say("ok thank you for asking, 9am");
-    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10", dietary_needs: null });
-    expect(await say("my daughter is now avoiding milk")).toMatchObject({ status: "needs_person" });
-    expect(row().dietary_needs).toBe("my daughter is now avoiding milk");
-    expect(answers()[1]).toBe(`We've noted "my daughter is now avoiding milk".`);
+  it.each(WORDS)("kept word for word: %s", async (text) => {
+    expect(await start(text)).toMatchObject({ status: "needs_person", request: { text: `Wrote: "${text}"` } });
+    expect(row()).toMatchObject({ breakfast_time: null, breakfast_daily: null, breakfast_daily_time: null, dietary_needs: text, arrival_time: null });
+    expect(answers()).toEqual([`${NOTED} ${ASK}`]);
   });
 });
