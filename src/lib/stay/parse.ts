@@ -46,7 +46,7 @@ const WHO = words(
 );
 
 const NEVER = "(can't|cant|cannot|can not|don't|dont|doesn't|doesnt|do not|does not|won't|wont|shouldn't|should not|mustn't|must not)";
-const DIET_WORD = /\b(al+erg\w*|intoleran\w*|veg[ei]t[ae]ri[ae]ns?|vegans?|pescatarians?|halal|kosher|coeliac|celiac|diabetic|diabetes|gluten.?free|(dairy|lactose|nut|sugar).?free)\b/;
+const DIET_WORD = /\b(al+erg\w*|intoleran\w*|veg[ei]t[ae]ri[ae]ns?|vegans?|pesc[ae]tarians?|halal|kosher|coeliac|celiac|diabetic|diabetes|gluten.?free|(dairy|lactose|nut|sugar).?free)\b/;
 const NEVER_EAT = new RegExp(`\\b${NEVER} eat\\b`);
 // These need a food in the sentence: "we can't have breakfast at 8" is no diet.
 const NEVER_HAVE = new RegExp(`\\b((can't|cant|cannot|can not|shouldn't|should not|mustn't|must not) (have|take|do)|${NEVER} (drink|like|want|tolerate|handle|stand)|hates?|dislikes?)\\b`);
@@ -69,15 +69,15 @@ const COURTESY = new RegExp(
   "gi",
 );
 
-const LIMIT_HINT = /\b(no|not|nothing|without|avoid|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
+const LIMIT_HINT = /\b(no|none|zero|not|nothing|without|avoid|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
 
 // "We have no allergies or anything", "not vegetarian": every way to say there is nothing. Matched whole, so
 // that anything more ("not allergic to anything but nuts") is not a "no".
 const LIMIT =
-  "((known|food|dietary|diet|special|specific|particular|other|real|major|eating) )*(al+erg(y|ies|ys|ic|ics)|intolerances?|restrictions?|requirements?|needs|(food|dietary) preferences?|diets?|limitations?)";
+  "((known|food|dietary|diet|special|specific|particular|other|real|major|eating) )*(al+erg(y|ies|ys|ic|ics)|intolerances?|restrictions?|requirements?|needs|(food|dietary|diet) (preferences?|issues?|problems?|concerns?)|diets?|limitations?)";
 const LIMITS = `${LIMIT}(( or| and| nor)?( no| any)? ${LIMIT})*`;
 const EATER =
-  "(a |an |on (a|any) )?(al+ergic( to (anything|any foods?|any food at all))?|((lactose|gluten|dairy|food) )?intolerant( to anything)?|veg[ei]t[ae]ri[ae]ns?|vegans?|pescatarians?|diabetics?|coeliacs?|celiacs?|(special )?diet|(picky|fussy)( eaters?)?)";
+  "(a |an |on (a|any) )?(al+ergic( to (anything|any foods?|any food at all))?|((lactose|gluten|dairy|food) )?intolerant( to anything)?|veg[ei]t[ae]ri[ae]ns?|vegans?|pesc[ae]tarians?|diabetics?|coeliacs?|celiacs?|(special )?diet|(picky|fussy)( eaters?)?)";
 const NOT_ANY = "(don't|dont|do not|doesn't|haven't|havent|have not|not|without)( really| actually)?( have| got| follow)?( any| a)?";
 const NOBODY = "(nobody|no one|no-one|none of us|neither of us)( here)?( is| are| has| have)?( any| a)?";
 const LOOSE_END =
@@ -87,6 +87,8 @@ const NO_DIET = new RegExp(
   `^((no|nope|nah|none|nothing) )*((i|we|i'm|we're|am|are|have|there's|there is|there are|i've|we've|got) )*(no (${LIMITS}|vegetarians?|vegans?|(issues?|problems?) with (any )?foods?)|${NOT_ANY} ${LIMITS}|` +
     `(not|isn't|aren't|neither)( really| actually)? ${EATER}(( or| nor| and)( not)? ${EATER})*|${NOBODY} (${LIMITS}|${EATER}))${LOOSE_END}$`,
 );
+/** Said to "is there anything you can't eat?" only. */
+const ALL_FINE = new RegExp(`^((no|it's|that's|we're|i'm|we are|i am|we|i) )*(no (issues?|problems|concerns)|all (is )?(good|fine|okay|ok)|anything( is|'s)? (fine|good|okay|ok|works|goes)|everything( is|'s) (fine|okay|ok)|not at all|nil|n ?/ ?a|(absolutely )?(none|nothing)( else)?( that)?( (i|we) can think of)?|nothing to worry about)${LOOSE_END}$`);
 const EATS_ALL = /^((no|nope|nah) )?((i|we) )?(can )?(eat |like |love |with )?(everything|anything)$/;
 const HEDGE = /\b(maybe|probably|perhaps|should|hope|hopefully|may|might)\b/;
 /** "no we don't have any", said to "is there anything you can't eat?" */
@@ -219,12 +221,16 @@ const CLAUSE_END = /([,;!\n]+|(?<!(?<![a-z])[ap]\.\s?m)\.(?!\d|\s?m\b)|(?<=\?))/
 /** Asking us, also without the question mark: "do you have vegan food". */
 const asksUs = (clause: string) => /\?|^(do|does|did|is|are|what|which|how|where) (you|the|there|it|this|that)\b/.test(clause);
 const NEGATED_DIET = new RegExp(`\\b(no|not|never|nobody|none|neither|without|\\w+n't|dont|doesnt|isnt|arent)\\b.*${DIET_WORD.source}`);
-const PRAISE = /\b(was|were|tasted) (so |very |really )?(great|good|nice|lovely|delicious|amazing|excellent|perfect|tasty|wonderful|bad|cold|awful)\b/;
+const PRAISE = /\b(was|were|wasn't|weren't|wasnt|werent|tasted) (so |very |really )?(not )?(great|good|nice|lovely|delicious|amazing|excellent|perfect|tasty|wonderful|bad|cold|awful)\b|\bthere (was|were)\b/;
 const UNCERTAIN = /\b(was|were|used to|maybe|perhaps|sometimes|think|not sure)\b|\d\W*$/;
+
+const POLITE = words("please pls plz thanks thank you hi hello hey ok okay good fine great perfect noted cool nice lovely tomorrow today morning breakfast for sharp");
+const trimPolite = (s: string) => s.trim().replace(/^((ok|okay|hi|hello|hey|and|but)[\s,]+)+|([\s,]+(please|pls|thanks|thank you))+$/g, "");
 
 /** "No restrictions", in so many words. */
 function saysNone(rest: string, clause: string, asked: Asked): boolean {
-  const bare = core(rest);
+  const bare = core(rest).replace(/\b(zero|0)\b/g, "no");
+  if (asked === "breakfast" && (ALL_FINE.test(trimPolite(rest)) || /^(no )?(we're|we are|i'm|i am) (all )?(good|fine|okay|ok)$/.test(trimPolite(rest)))) return true;
   if (ALL_EATEN.test(dietWords(rest))) return true;
   if (HEDGE.test(clause)) return false;
   if (NO_DIET.test(bare)) return true;
@@ -242,6 +248,23 @@ function isLimit(clause: string, answersTime: boolean): boolean {
   if (DIET_WORD.test(clause) || /\b(diet\w*|restrictions?)\b/.test(clause)) return true;
   if (NEVER_EAT.test(clause) || (CANT_HAVE.test(clause) && answersTime)) return !eatsNothingNamed(rest);
   return hasFood(clause) && (/\b(reactions?|react|sick|ill)\b/.test(clause) || NEVER_HAVE.test(clause) || (only(rest, FILLER, FOOD, NO_FOOD, WHO, words("except nothing none")) && /\b(no|not|only|except|nothing|without|avoid)\b/.test(clause)));
+}
+
+// Plainly about the stay, not about food. A list of these can miss one (a person then reads a stray
+// remark); a list of foods that misses one loses somebody's allergy.
+const ELSEWHERE =
+  /https?:|\b(taxi|cab|driver|car|parking|transport|airport|room|rooms|shower|bath|bathroom|toilet|(hot|running|warm) water|towels?|keys?|door|gate|bed|beds|sheets?|pillows?|fan|ac|air ?con\w*|lights?|power|electricity|generator|noise|noisy|mosquitos?|mosquitoes|fridge|tv|laundry|iron|bill|invoice|receipt|pay|paid|payment|refund|pool|beach|tour|boat|trip|place|view|check ?-?(in|out)|checkout|leave|leaving|left|going|arriv\w*|broken|wait|excited|enjoy\w*|loved|beautiful|amazing|wonderful|comfortable|welcome|hospitality|tired|sleep|sleeping|terrace|balcony|garden|outside|upstairs|downstairs|had an? (great|good|nice|lovely) (time|stay|day|evening|night|trip))\b/;
+const SMALL = words(
+  "don't dont doesn't doesnt can't cant cannot won't wont not no none nothing never yep yeah yes the there there's before after until till early earlier late later latest much very too that this " +
+    "then when now any more anymore skip need hungry problem problems worries see eating eats lunch dinner supper meal meals menu drink drinks minutes as with dan aracuya abeiku team",
+);
+
+/** Said to "is there anything you can't eat?", and neither a time nor about something else. */
+function mayAnswerDiet(clause: string, asked: Asked): boolean {
+  if (asked !== "breakfast" && !((asked === "morning" || asked === "daily") && LIMIT_HINT.test(clause))) return false;
+  if (asksUs(clause) || PRAISE.test(clause) || ELSEWHERE.test(clause)) return false;
+  if (/^(can|could|may|would|will|when|where|what|which|how|who|why)\b/.test(clause) && !LIMIT_HINT.test(clause)) return false;
+  return !only(takeTimes(clause, true).rest.replace(/\d+/g, " "), FILLER, WHO, SMALL, DAY_PART, ARRIVAL, YES);
 }
 
 const PEOPLE = /\b(me|us|my|our|all|both|everyone|everybody)\b/;
@@ -288,7 +311,8 @@ const join = (kept: { own: string; end: string }[]) =>
     .map(({ own, end }, i) => own + (i === kept.length - 1 ? "" : /^[.;!]/.test(end) ? `${end[0]} ` : ", "))
     .join("")
     .replace(/\s+/g, " ")
-    .replace(/^[\s,.;:!&-]+|[\s,.;:!&-]+$/g, "");
+    .replace(/^[\s,.;:!&-]+|[\s,.;:!&-]+$/g, "")
+    .replace(/^(and|but|also|plus|so)[\s,]+(?=\S)/i, "");
 
 const polite = (text: string) => text.replace(/[’‘`]/g, "'").replace(COURTESY, ",");
 
@@ -300,7 +324,7 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
   // An allergy is never just "not understood": all of it is kept, and a person reads it.
   const clauses = split(polite(text)).filter((c) => !asksUs(c.clause));
   const answersTime = asked === "breakfast" && !refuses && clauses.some((c) => takeTimes(c.clause, true).times.length > 0);
-  if (clauses.some((c) => !saysNone(c.clause, c.clause, asked) && isLimit(c.clause, answersTime))) return { person: true, diet: join(clauses) };
+  if (clauses.some((c) => !saysNone(c.clause, c.clause, asked) && !REFUSES.test(c.clause) && (isLimit(c.clause, answersTime) || mayAnswerDiet(c.clause, asked)))) return { person: true, diet: join(clauses) };
   return refuses || maybeDiet(normalize(text), asked) ? { person: true } : null;
 }
 
@@ -339,6 +363,7 @@ function parse(text: string, asked: Asked): Understood | null {
     const keep = () => kept.push({ own: cut ?? said, end });
     const bareNo = HAVE_NONE.test(own) ? asked === "breakfast" || asked === "daily" : (NOTHING.test(bare) || NO_WE_DONT.test(own)) && asked === "breakfast";
     const noDiet = saysNone(rest, clause, asked);
+    const mayAnswer = mayAnswerDiet(clause, asked);
     const diet =
       noDiet ||
       bareNo ||
@@ -370,15 +395,20 @@ function parse(text: string, asked: Asked): Understood | null {
       } else if (asked === "daily" && only(rest, FILLER, YES) && tokens(rest).some((t) => YES.has(t))) {
         if (out.daily === false) return null;
         out.daily = true;
-      } else if (MEAL.test(clause) && REQUEST.test(clause) && !isLimit(clause, answersTime)) {
+      } else if (MEAL.test(clause) && REQUEST.test(clause) && !isLimit(clause, answersTime) && !(mayAnswer && LIMIT_HINT.test(clause))) {
         if (/\b(menu|what|what's|whats|which)\b/.test(clause) && !/\btime\b/.test(clause)) out.menu = true;
         else out.person = true;
       } else if (!only(rest, FILLER) && !((i === 0 || asked === "arrival") && asked && only(rest, FILLER, DAY_PART))) {
-        if (!inDiet && !maybeDiet(clause, asked)) return null;
+        if (!inDiet && !mayAnswer && !maybeDiet(clause, asked)) {
+          // "Can you make it without kiwi?"
+          if (!(question && asked === "breakfast" && LIMIT_HINT.test(clause) && !ELSEWHERE.test(clause))) return null;
+        }
         out.person = unsure = true;
         dietOpen = inDiet;
-        limited ||= isLimit(clause, answersTime);
+        limited ||= mayAnswer || isLimit(clause, answersTime);
         if (!question) keep();
+      } else if (asked === "breakfast" && !only(rest, POLITE)) {
+        keep(); // "no restrictions, actually yes, kiwi": stored only when there is more
       }
       continue;
     }
@@ -392,15 +422,15 @@ function parse(text: string, asked: Asked): Understood | null {
     }
     const arrival = isArrival || (!isBreakfast && asked === "arrival");
     if (!arrival && !isBreakfast && !asksBreakfast(asked) && asked !== "daily") return null;
-    if (!diet && !only(rest, FILLER, ...(arrival ? [ARRIVAL] : []))) {
+    if (!diet && !only(rest, FILLER, arrival ? ARRIVAL : words("two three"))) {
       if (!arrival && MEAL.test(clause.replace(/\bbreakfast\b/g, "")) && REQUEST.test(clause) && !isLimit(clause, answersTime)) {
         out.person = true; // "can we have dinner at 7"
         continue;
       }
       // Keep the time; a person reads the rest. "We can't have breakfast at 8" is no time to keep.
-      if (arrival || !(hasFood(clause) || DIET_WORD.test(clause))) return null;
+      if (arrival || !(mayAnswer || hasFood(clause) || DIET_WORD.test(clause))) return null;
       out.person = unsure = true;
-      limited ||= isLimit(clause, answersTime);
+      limited ||= mayAnswer || isLimit(clause, answersTime);
       if (!question) keep();
     }
 

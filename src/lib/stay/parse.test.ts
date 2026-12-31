@@ -220,3 +220,41 @@ describe("after a later evening's question, which asks for a time only", () => {
     ["no allergies, 8", { breakfast: "08:00", diet: "" }],
   ]);
 });
+
+describe("anything else said to 'is there anything you can't eat?' is kept word for word, for a person", () => {
+  const kept = (rows: [string, string, string?][]): [string, Understood][] =>
+    rows.map(([text, diet, breakfast]) => [text, { ...(breakfast && { breakfast }), diet, person: true }]);
+  cases("breakfast", [
+    ...kept([
+      ["8am, no kiwi", "no kiwi", "08:00"],
+      ["8 no kiwi", "no kiwi", "08:00"],
+      ["8am for two, no kiwi", "no kiwi", "08:00"],
+      ["no kiwi at 8", "no kiwi", "08:00"],
+      ["Okra makes my throat itch, 7:30", "Okra makes my throat itch", "07:30"],
+      ...[
+        "No kiwi please", "veg only", "veggie please", "no okra", "nothing except kiwi", "I can't have kiwi", "none of us eat meat", "My wife is pregnant so no raw fish",
+        "my blood pressure means low salt", "no allergies, just no sushi", "nothing with nuts", "we don't have allergies, but no kiwi", "no allergies. kiwi though",
+        "no restrictions, actually yes, kiwi", "all good except kiwi", "Yes, shellfish", "pas de porc", "kiwi",
+      ].map((text): [string, string] => [text, text]),
+    ]),
+    ["what I can't eat is kiwi", { diet: "what I can't eat is kiwi" }],
+    ["pescetarian", { diet: "pescetarian" }],
+    ["Can you make it without kiwi?", { person: true }],
+    ["8am thanks, and I'm lactose intolerant", { breakfast: "08:00", diet: "I'm lactose intolerant" }],
+    ...["zero allergies", "we have zero restrictions", "no dietary issues", "no issues", "All good", "All good, thanks", "Anything is fine", "Nothing to worry about", "nil", "n/a", "absolutely none", "none that I can think of", "0 allergies", "We're good", "not at all", "No, everything's fine"].map(
+      (text): [string, Understood] => [text, { diet: "" }],
+    ),
+    ["8am, all good", { breakfast: "08:00", diet: "" }],
+    // Plainly about something else.
+    ["The shower is broken", null],
+    ["We are going to the beach", null],
+    ["We had a lovely evening", null],
+    ["Good evening Dan", null],
+    ["Thanks for the lovely welcome", null],
+    ["We are tired, going to sleep", null],
+    ["as early as possible", null],
+    ["No problem", null],
+    ["Ok, see you then", null],
+  ]);
+  cases("morning", kept([["9, no kiwi", "no kiwi", "09:00"]]));
+});

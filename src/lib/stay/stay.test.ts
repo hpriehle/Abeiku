@@ -119,6 +119,16 @@ describe("breakfast", () => {
     ]);
   });
 
+  it.each([
+    ["8am, no kiwi", "no kiwi", "08:00", `Breakfast is at 8 AM tomorrow, and we've noted "no kiwi".`],
+    ["veg only", "veg only", null, `We've noted "veg only".`],
+  ])("a food we don't know is kept, told to a person and answered: %s", async (text, diet, time, answer) => {
+    asked("breakfast");
+    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: expect.stringMatching(new RegExp(`diet to check: "${text}"$`, "i")) } });
+    expect(row()).toMatchObject({ dietary_needs: diet, breakfast_time: time });
+    expect(answers()).toEqual([answer]);
+  });
+
   it("too long to quote: says it is noted, and keeps every word", async () => {
     asked("breakfast");
     const text = `We don't eat pork, beef, goat, lamb, ${"shrimps, prawns, crab, lobster, ".repeat(4)}eggs`;
