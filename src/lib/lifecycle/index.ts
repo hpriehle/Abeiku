@@ -1,22 +1,49 @@
-// Lifecycle message engine — sends conditional messages at key points in the guest journey
-// All messages check the database before sending to avoid duplicates.
+// The WhatsApp messages a guest gets around a stay: booked, directions the day before, breakfast,
+// checkout, thanks. Sent as approved Meta templates (free text is refused more than 24 h after the
+// guest's last message). One stay_messages row per stay and message keeps it to one send
+// (docs/go-live-stay.sql). Off unless LIFECYCLE_CRON_ENABLED=true and the hotel's bot switch is on.
 
 import {
-  getBookingsNeedingCheckinReminder,
-  getBookingsNeedingCheckoutReminder,
-  getBookingsNeedingReviewRequest,
-  getGuestsNeedingReturnOffer,
-  getGuestsNeedingPhotoInvite,
-  getOrCreateReferralCode,
-  getPendingWakeupCalls,
-  markWakeupSent,
-  recordTemplateSent,
-  recordTemplateSentByPhone,
+  getConversation,
+  getHotelById,
   insertReviewCountSnapshot,
   needsPostCheckSnapshot,
+  recordTemplateSent,
+  upsertConversation,
+  type Hotel,
 } from "@/lib/db";
-import { getHotelId, getHotel } from "@/lib/hotel-context";
-import { sendText, sendButtons, sendCtaUrlButton, sendLocation } from "@/lib/whatsapp/client";
+import { addDays } from "@/lib/bookings/calendar-view";
+import { getHotel, hotelStorage } from "@/lib/hotel-context";
+import { opsAlert } from "@/lib/ops/alerts";
+import { supabase } from "@/lib/supabase/client";
+import { recordMessage } from "@/lib/whatsapp/chat-logger";
+import { sendTemplate } from "@/lib/whatsapp/client";
+import { loadStays, stayMessages, stayMessagesOn, type GuestStay, type StayMessage } from "./stays";
+
+const MAX_ATTEMPTS = 3;
+const SEND_TIMEOUT_MS = 10_000;
+const LANGUAGE = "en";
+
+export interface LifecycleResult {
+  /** Messages sent, by template name. */
+  sent: Record<string, number>;
+  failed: number;
+  skipped: number;
+  /** No guest data in here: it ends up in the cron's log. */
+  errors: string[];
+}
+
+interface MessageRow {
+  id: string;
+  stay_key: string;
+  message: string;
+  status: "sending" | "sent" | "failed" | "unconfirmed" | "skipped";
+  attempts: number;
+  wa_message_id: string | null;
+}
+
+const messages = () => supabase.from("stay_messages");
+const now = () => new Date().toISOString();
 
 async function snapshotGoogleReviewCount(
   hotelId: string,
@@ -49,229 +76,230 @@ async function snapshotGoogleReviewCount(
   }
 }
 
-function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split("T")[0];
+/** What stay_messages has for these stays. A send Meta accepted and then failed to deliver counts as failed. */
+async function loadRows(stays: GuestStay[]): Promise<Map<string, MessageRow>> {
+  const rows: MessageRow[] = [];
+  // In parts: the ids go in the URL.
+  for (let i = 0; i < stays.length; i += 100) {
+    const { data, error } = await messages().select("*").in("stay_key", stays.slice(i, i + 100).map((s) => s.key));
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as MessageRow[]));
+  }
+
+  const open = rows.filter((r) => r.status === "sent" && r.wa_message_id && r.attempts < MAX_ATTEMPTS);
+  for (let i = 0; i < open.length; i += 50) {
+    const part = open.slice(i, i + 50);
+    const { data } = await supabase
+      .from("chat_messages")
+      .select("wa_message_id, wa_error")
+      .in("wa_message_id", part.map((r) => r.wa_message_id))
+      .eq("wa_status", "failed");
+    for (const { wa_message_id, wa_error } of data ?? []) {
+      const row = part.find((r) => r.wa_message_id === wa_message_id)!;
+      const { error } = await messages()
+        .update({ status: "failed", error: wa_error ?? "not delivered", updated_at: now() })
+        .eq("id", row.id)
+        .eq("status", "sent")
+        .eq("attempts", row.attempts);
+      if (!error) row.status = "failed";
+    }
+  }
+  return new Map(rows.map((r) => [`${r.stay_key} ${r.message}`, r]));
 }
 
-function formatDate(dateStr: string): string {
-  const date = new Date(dateStr + "T00:00:00");
-  return date.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
+/** Takes the right to send this message now; null when another run has it. */
+async function claim(hotelId: string, stay: GuestStay, m: StayMessage, row: MessageRow | undefined): Promise<{ id: string; attempts: number } | null> {
+  const attempts = (row?.attempts ?? 0) + 1;
+  const { data, error } = row
+    ? await messages()
+        .update({ status: "sending", attempts, template: m.template, wa_message_id: null, error: null, updated_at: now() })
+        .eq("id", row.id)
+        .eq("status", "failed")
+        .eq("attempts", row.attempts)
+        .select("id")
+    : await insertRow(hotelId, stay, m, { status: "sending" });
+  if (error) throw new Error(error.message);
+  return data?.length ? { id: data[0].id as string, attempts } : null;
+}
+
+/** Inserts the row unless the stay already has one for this message; the answer is empty then. */
+function insertRow(hotelId: string, stay: GuestStay, m: StayMessage, fields: { status: string; error?: string }) {
+  return messages()
+    .upsert(
+      {
+        hotel_id: hotelId,
+        booking_id: stay.booking.id,
+        stay_key: stay.key,
+        message: m.slot,
+        template: m.template,
+        due_at: new Date(m.dueAt).toISOString(),
+        created_at: now(),
+        updated_at: now(),
+        ...fields,
+      },
+      { onConflict: "stay_key,message", ignoreDuplicates: true },
+    )
+    .select("id");
+}
+
+/** Sends one template. `retry`: Meta said no, so the guest did not get it. No clear answer is never retried. */
+async function send(to: string, m: StayMessage): Promise<{ id: string } | { error: string; retry: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const id = await Promise.race([
+      sendTemplate(to, { name: m.template, language: LANGUAGE, bodyParams: m.params }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer in time")), SEND_TIMEOUT_MS);
+      }),
+    ]);
+    return id ? { id } : { error: "WhatsApp answered without a message id", retry: false };
+  } catch (err) {
+    // client.ts throws "WhatsApp API error: <status> <json>".
+    const text = (err as Error)?.message ?? String(err);
+    const status = /^WhatsApp API error: (\d{3})/.exec(text)?.[1];
+    const why = [status, /"code":\s*(\d+)/.exec(text)?.[1], /"message":\s*"([^"]+)"/.exec(text)?.[1]].filter(Boolean).join(" ");
+    return { error: status ? why : text.slice(0, 200), retry: !!status && !["408", "502", "504"].includes(status) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The guest's chat; made when they never wrote. */
+async function chatOf(hotelId: string, stay: GuestStay) {
+  const { phone, booking } = stay;
+  const existing = await getConversation(hotelId, phone);
+  if (existing) return existing;
+  return upsertConversation(hotelId, phone, { guest_state: "booking_pending", guest_name: booking.guest_name }).catch(async (err) => {
+    // The guest's own message made the row in between: use that one.
+    const made = await getConversation(hotelId, phone);
+    if (!made) throw err;
+    return made;
   });
 }
 
-/**
- * Run all lifecycle checks. Called by the cron API route.
- * Must be called within hotelStorage.run() context.
- * Returns a summary of messages sent.
- */
-export async function runLifecycleChecks(): Promise<{
-  checkinReminders: number;
-  checkoutReminders: number;
-  reviewRequests: number;
-  wakeupCalls: number;
-  returnOffers: number;
-  photoInvites: number;
-  errors: string[];
-}> {
-  const hotelId = getHotelId();
+async function runStays(hotel: Hotel, stays: GuestStay[]): Promise<LifecycleResult> {
+  const result: LifecycleResult = { sent: {}, failed: 0, skipped: 0, errors: [] };
+  if (!stays.length) return result;
+  const rows = await loadRows(stays);
+  let snapshotTaken = false;
+
+  for (const stay of stays) {
+    const { booking } = stay;
+    try {
+      for (const m of stayMessages(stay)) {
+        const row = rows.get(`${stay.key} ${m.slot}`);
+        if (m.dueAt > Date.now()) continue;
+        if (row && !(row.status === "failed" && row.attempts < MAX_ATTEMPTS)) continue;
+        // Checked out early: only the thanks still make sense.
+        if (booking.booking_status === "checked_out" && m.slot !== "thanks") continue;
+
+        if (Date.now() > m.until) {
+          if (row) continue; // failed until it was too late: the row says why
+          const { data, error } = await insertRow(hotel.id, stay, m, {
+            status: "skipped",
+            error: `too late: due ${new Date(m.dueAt).toISOString()}, first seen ${now()}`,
+          });
+          if (error) throw new Error(error.message);
+          result.skipped += data?.length ?? 0;
+          continue;
+        }
+
+        // The list may be a minute old by now: a booking cancelled since then gets nothing.
+        const { data: still, error: gone } = await supabase
+          .from("bookings")
+          .select("id")
+          .eq("id", booking.id)
+          .eq("payment_status", "paid")
+          .neq("booking_status", "cancelled");
+        if (gone) throw new Error(gone.message);
+        if (!still?.length) break;
+
+        const chat = await chatOf(hotel.id, stay);
+        if (m.slot === "thanks" && hotel.google_place_id && !snapshotTaken) {
+          await snapshotGoogleReviewCount(hotel.id, hotel.google_place_id, "pre_send");
+          snapshotTaken = true;
+        }
+        const claimed = await claim(hotel.id, stay, m, row);
+        if (!claimed) continue;
+
+        const answer = await send(stay.phone, m);
+        const { error: unsaved } = await messages()
+          .update({
+            ...("id" in answer
+              ? { status: "sent", wa_message_id: answer.id }
+              : { status: answer.retry ? "failed" : "unconfirmed", error: answer.error }),
+            updated_at: now(),
+          })
+          .eq("id", claimed.id);
+        if (unsaved) result.errors.push(`${m.template} booking ${booking.id}: result not saved: ${unsaved.message}`);
+
+        if ("error" in answer) {
+          result.failed++;
+          result.errors.push(`${m.template} booking ${booking.id}: ${answer.error}`);
+          if (!answer.retry || claimed.attempts >= MAX_ATTEMPTS) {
+            await opsAlert("stay-messages", `A guest message (${m.template}) for ${hotel.name} was not delivered`, new Error(answer.error));
+          }
+          // Keep the order: the next message waits until this one is sent or given up.
+          if (answer.retry && claimed.attempts < MAX_ATTEMPTS) break;
+          continue;
+        }
+
+        result.sent[m.template] = (result.sent[m.template] ?? 0) + 1;
+        const logged = await recordMessage({
+          hotelId: hotel.id,
+          conversationId: chat.id,
+          phone: stay.phone,
+          direction: "outbound",
+          messageType: "template",
+          body: m.text,
+          rawPayload: { template: { name: m.template, language: LANGUAGE, bodyParams: m.params }, booking_id: booking.id },
+          waMessageId: answer.id,
+          senderType: "bot",
+          guestState: chat.guest_state,
+          step: chat.step,
+        });
+        if (!logged) result.errors.push(`${m.template} booking ${booking.id}: sent, but not saved in the chat`);
+        // The dashboard's review numbers count these.
+        if (m.slot === "thanks") await recordTemplateSent(hotel.id, booking.id, stay.phone, "review_request");
+      }
+    } catch (err) {
+      result.errors.push(`booking ${booking.id}: ${(err as Error)?.message ?? err}`);
+    }
+  }
+  return result;
+}
+
+/** Every message due now for the hotel in context. Called by the cron route inside hotelStorage.run(). */
+export async function runLifecycleChecks(): Promise<LifecycleResult> {
   const hotel = getHotel();
+  if (!stayMessagesOn(hotel)) return { sent: {}, failed: 0, skipped: 0, errors: [] };
 
-  const now = new Date();
-  const today = now.toISOString().split("T")[0];
-  const currentTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  const tomorrow = addDays(today, 1);
-  const twoDaysAgo = addDays(today, -2);
-  const fiveDaysAgo = addDays(today, -5);
-  const thirtyDaysAgo = addDays(today, -30);
-
-  const results = {
-    checkinReminders: 0,
-    checkoutReminders: 0,
-    reviewRequests: 0,
-    wakeupCalls: 0,
-    returnOffers: 0,
-    photoInvites: 0,
-    errors: [] as string[],
-  };
-
-  // 0. Post-check snapshot: if a pre_send exists without a post_check, take one now
-  if (hotel.google_place_id) {
-    const needsPost = await needsPostCheckSnapshot(hotelId);
-    if (needsPost) {
-      await snapshotGoogleReviewCount(hotelId, hotel.google_place_id, "post_check");
-    }
+  // Once, the morning after: what the review requests brought.
+  if (hotel.google_place_id && new Date().getUTCHours() === 9 && (await needsPostCheckSnapshot(hotel.id))) {
+    await snapshotGoogleReviewCount(hotel.id, hotel.google_place_id, "post_check");
   }
+  return runStays(hotel, await loadStays(hotel.id, addDays(now().slice(0, 10), -2)));
+}
 
-  // 1. Check-in reminders (day before arrival)
-  const checkinBookings = await getBookingsNeedingCheckinReminder(hotelId, tomorrow);
-  for (const booking of checkinBookings) {
-    try {
-      await sendText(
-        booking.phone,
-        `Hi ${booking.guest_name}! 🌿\n\n` +
-        `We're looking forward to welcoming you *tomorrow*!\n\n` +
-        `📅 Check-in: *${formatDate(booking.check_in)}* from *${hotel.check_in_time}*\n` +
-        `📅 Check-out: *${formatDate(booking.check_out)}* by *${hotel.check_out_time}*\n` +
-        `🆔 Booking #${booking.id}\n\n` +
-        `📶 WiFi details will be shared at check-in.\n\n` +
-        `Need anything before your arrival? Just reply here!`
-      );
-
-      // Send location pin
-      if (hotel.location_lat && hotel.location_lng) {
-        await sendLocation(
-          booking.phone,
-          hotel.location_lat,
-          hotel.location_lng,
-          hotel.name,
-          `${hotel.location_city || ""}, ${hotel.location_country || ""}`.trim()
-        );
-      }
-
-      await recordTemplateSent(hotelId, booking.id, booking.phone, "checkin_reminder");
-      results.checkinReminders++;
-    } catch (err) {
-      results.errors.push(`checkin_reminder booking #${booking.id}: ${err}`);
-    }
+/**
+ * Call this when a booking has just been paid (await it: serverless): sends stay_booked at once, and the
+ * directions right after when they are already due. Safe to repeat; the cron catches what this missed.
+ * Never throws. null = switched off, or not a booking that gets messages.
+ */
+export async function sendStayBooked(hotelId: string, bookingId: string): Promise<LifecycleResult | null> {
+  try {
+    const hotel = await getHotelById(hotelId);
+    if (!hotel || !stayMessagesOn(hotel)) return null;
+    const { data, error } = await supabase.from("bookings").select("id, booking_group_id").eq("hotel_id", hotelId).eq("id", bookingId).maybeSingle();
+    if (error) throw new Error(error.message);
+    const key = data?.booking_group_id ?? data?.id;
+    const stay = (await loadStays(hotelId, now().slice(0, 10))).find((s) => s.key === key);
+    if (!stay) return null;
+    // Paid just now, whatever the row says when no payment time came with the report.
+    stay.booking.paid_at ??= now();
+    return await hotelStorage.run({ hotelId, hotel }, () => runStays(hotel, [stay]));
+  } catch (err) {
+    await opsAlert("stay-messages", "The booked message to a guest could not be sent", err);
+    return null;
   }
-
-  // 2. Checkout reminders (morning of departure)
-  const checkoutBookings = await getBookingsNeedingCheckoutReminder(hotelId, today);
-  for (const booking of checkoutBookings) {
-    try {
-      await sendText(
-        booking.phone,
-        `Good morning, ${booking.guest_name}! ☀️\n\n` +
-        `Just a gentle reminder that checkout is at *${hotel.check_out_time}* today.\n\n` +
-        `Need a late checkout? Just reply *"Late"* and we'll check availability.\n\n` +
-        `We hope you enjoyed your stay at ${hotel.name}! 🌿`
-      );
-
-      await recordTemplateSent(hotelId, booking.id, booking.phone, "checkout_reminder");
-      results.checkoutReminders++;
-    } catch (err) {
-      results.errors.push(`checkout_reminder booking #${booking.id}: ${err}`);
-    }
-  }
-
-  // 3. Review requests (2 days after checkout)
-  // Google review link sent FIRST to ALL guests (no gating), then internal rating
-  const reviewBookings = await getBookingsNeedingReviewRequest(hotelId, twoDaysAgo);
-
-  // Pre-send snapshot: record Google review count before sending requests
-  if (hotel.google_place_id && reviewBookings.length > 0) {
-    await snapshotGoogleReviewCount(hotelId, hotel.google_place_id, "pre_send");
-  }
-
-  for (const booking of reviewBookings) {
-    try {
-      // Message 1: Google review CTA (sent to ALL guests if google_place_id is configured)
-      if (hotel.google_place_id) {
-        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
-          ? `https://${process.env.VERCEL_URL}`
-          : "http://localhost:3000";
-        const trackingUrl = `${baseUrl}/api/r/${hotel.slug}/${booking.id}`;
-
-        await sendCtaUrlButton(
-          booking.phone,
-          `Hi ${booking.guest_name}! Thank you for staying at ${hotel.name}. 🌿\n\n` +
-          `If you have a moment, a Google review would mean the world to us — ` +
-          `it helps other travellers discover ${hotel.name}.`,
-          "Leave a Google Review",
-          trackingUrl,
-        );
-      }
-
-      // Message 2: Internal rating buttons
-      await sendButtons(
-        booking.phone,
-        hotel.google_place_id
-          ? "We'd also love your private feedback. How was your stay?"
-          : `Hi ${booking.guest_name}! Thank you for staying at ${hotel.name}! How would you rate your experience?`,
-        [
-          { id: `review_${booking.id}_5`, title: "Excellent" },
-          { id: `review_${booking.id}_4`, title: "Very Good" },
-          { id: `review_${booking.id}_3`, title: "Good or Below" },
-        ],
-      );
-
-      await recordTemplateSent(hotelId, booking.id, booking.phone, "review_request");
-      results.reviewRequests++;
-    } catch (err) {
-      results.errors.push(`review_request booking #${booking.id}: ${err}`);
-    }
-  }
-
-  // 4. Wake-up calls
-  const pendingWakeups = await getPendingWakeupCalls(hotelId, today, currentTime);
-  for (const wakeup of pendingWakeups) {
-    try {
-      await sendText(
-        wakeup.phone,
-        `⏰ *Good morning!*\n\nThis is your ${wakeup.scheduled_time} wake-up call from ${hotel.name}.\n\nWe hope you have a wonderful day! 🌿`
-      );
-
-      await markWakeupSent(hotelId, wakeup.id);
-      results.wakeupCalls++;
-    } catch (err) {
-      results.errors.push(`wakeup_call #${wakeup.id}: ${err}`);
-    }
-  }
-
-  // 5. Return booking offers (30+ days after checkout, no upcoming booking)
-  const returnGuests = await getGuestsNeedingReturnOffer(hotelId, thirtyDaysAgo);
-  for (const booking of returnGuests) {
-    try {
-      const referral = await getOrCreateReferralCode(hotelId, booking.phone, hotel.slug);
-      const discountPercent = hotel.referral_discount_percent || 10;
-
-      await sendText(
-        booking.phone,
-        `Hi ${booking.guest_name}! 🌿\n\n` +
-        `It's been a while since your stay at ${hotel.name} and we miss you!\n\n` +
-        `We'd love to welcome you back with a special *${discountPercent}% discount* on your next booking.\n\n` +
-        `🎁 Your code: *${referral.code}*\n\n` +
-        `Just mention this code when you book, or share it with friends — they'll get ${discountPercent}% off too!\n\n` +
-        `Reply *"Book"* to start a new reservation.`
-      );
-
-      await sendButtons(booking.phone, "Ready to book?", [
-        { id: "book_again", title: "Book Again" },
-        { id: "share_referral", title: "Share My Code" },
-      ]);
-
-      await recordTemplateSentByPhone(hotelId, booking.phone, "return_offer");
-      results.returnOffers++;
-    } catch (err) {
-      results.errors.push(`return_offer ${booking.phone}: ${err}`);
-    }
-  }
-
-  // 6. Photo sharing invitation (5 days after checkout, good review)
-  const photoGuests = await getGuestsNeedingPhotoInvite(hotelId, fiveDaysAgo);
-  for (const booking of photoGuests) {
-    try {
-      await sendText(
-        booking.phone,
-        `Hi ${booking.guest_name}! 📸\n\n` +
-        `Thank you again for your wonderful review!\n\n` +
-        `We'd love to see your favourite photos from your stay at ${hotel.name}. ` +
-        `If you'd like to share any, simply send them here!\n\n` +
-        `With your permission, we might feature them on our page to help other travellers discover ${hotel.name}. 🌿✨`
-      );
-
-      await recordTemplateSent(hotelId, booking.id, booking.phone, "photo_invite");
-      results.photoInvites++;
-    } catch (err) {
-      results.errors.push(`photo_invite booking #${booking.id}: ${err}`);
-    }
-  }
-
-  return results;
 }
