@@ -319,6 +319,8 @@ export function readNights(input: string, asked = false): number | null {
 export function readGuests(input: string, asked = false): number | null {
   const text = input.toLowerCase().replace(/[’`]/g, "'");
   const people = "(?:guests?|people|persons?|adults?|child(?:ren)?|kids?|pax|bab(?:y|ies)|infants?|of us)\\b";
+  // "A person" is someone to talk to, never a count.
+  if (/\ban? persons?\b/.test(text)) return null;
   const groups = [...text.matchAll(new RegExp(`\\b${N} ${people}`, "g"))];
   if (groups.length) return groups.reduce((sum, g) => sum + count(g[1]), 0) || null;
   const family = new RegExp(`\\b(?:family|group|party) of ${N}\\b|\\bwe(?:'re| are) ${N}$`).exec(text);
@@ -354,7 +356,7 @@ const NOT_A_NAME = new Set(
     // Remarks and chat words.
     "brb dunno gimme sec deciding lol omg hmm hm um uh oh wow nah nope yep yeah yup idk btw asap afk ttyl haha much many very so really quite more less worse expensive cheap cheaper costly pricey affordable pay amount total deposit fee fees money card momo " +
     "sounds looks seems feels free cancellation policy available availability included include offer busy tired hungry driving working talking back again anyway whatever nothing something anything everything nobody someone somebody nevermind help problem issue error correct understood " +
-    "interested interesting amazing awesome depends undecided unsure confused if because but or with than then else other another different same quickly just only also already almost must will've i've i'd we'll we've name names guest guests people person adults children kids vegetarian vegan").split(" ")
+    "interested interesting amazing awesome depends undecided unsure confused if because but or with than then else other another different same quickly just only also already almost must will've i've i'd we'll we've name names guest guests people person adults children kids vegetarian vegan any shall").split(" ")
 );
 
 // These are surnames too ("Patience Best"): no name only when nothing else is one.
@@ -367,6 +369,8 @@ export function readName(input: string): string | null {
   const said = name.toLowerCase().replace(/[’`]/g, "'").split(" ");
   if (said.some((word) => NOT_A_NAME.has(word.replace(/\.$/, "")))) return null;
   if (said.every((word) => HARDLY_A_NAME.has(word))) return null;
+  // "Will Smith" and "May Ansah" are names, "will dogs bother" is none.
+  if (/^(?:will|may) \p{Ll}\S* \S/iu.test(name) && !/^\S+ \p{Lu}/u.test(name)) return null;
   // "I'm late" and "Friday" are answers to something else.
   if (/^(?:i am|i['’`]m|it['’`]s|it is) /i.test(text) && !/^\p{Lu}/u.test(name)) return null;
   const when = readStay(name, "2027-01-02");
@@ -374,24 +378,35 @@ export function readName(input: string): string | null {
   return name.length >= 2 && name.length <= 80 && /^[\p{L}\p{M}'’.\- ]+$/u.test(name) && said.length <= 6 ? name : null;
 }
 
+const LEAD_IN = "(?:(?:hi|hello|hey|please|pls|ok|okay|yes|yeah|no|and|but|so|also|then|well|oh|thanks|thank you|great|cool|sorry|excuse me|actually|btw|by the way|good (?:morning|afternoon|evening))\\W+)*";
+// "May 5 to 7" is a date.
+const ASKS = new RegExp(
+  `^\\W*${LEAD_IN}(?:(?:can|could|do|does|did|is|are|am|was|were|have|has|what|whats|when|which|who|whos|whose|how|hows|where|wheres|why|if|will|would|shall|any|should|must|may(?!\\W*(?:\\d|$|(?:or|to|for|until|till|and|please)\\b)))\\b(?! (?:be |is )?fine\\b)|(?:isn't|aren't|don't|doesn't|didn't|won't|wouldn't|couldn't|shouldn't|haven't|hasn't) (?:i|we|you|they|it|he|she|there|the|this|that)\\b)`
+);
+
 /** Asks something, with or without a question mark. */
 export function isQuestion(input: string): boolean {
   const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
   return (
     /[?？]/.test(text) ||
-    /^(?:(?:hi|hello|hey|please|ok|okay|and|but|so|also|good (?:morning|afternoon|evening))\W+)*(?:can|could|do|does|did|is|are|what|what's|whats|when|which|who|how|where|why|if|will|would|may|any|should)\b(?! (?:be )?fine\b)/.test(text) ||
+    partsOf(text).some((part) => ASKS.test(part)) ||
     /\b(?:do you|is there|are there|can (?:i|we|you)|could (?:i|we|you)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
   );
 }
 
 /** A question that asks for a stay, its price or free days; any other question with a day in it is about something else. */
 export const asksForStay = (input: string) =>
-  !hasClock(input) && !new RegExp(`\\b(?:early|late)\\b(?! (?:in )?${M})`, "i").test(input) && /\b(?:book|booking|reserve|reservation|stay|spend|available|availability|vacancy|vacancies|free|rooms?|space|house|villa|nights?|how much|prices?|rates?|cost)\b|\b(?:how|what) about\b/i.test(input);
+  !hasClock(input) && !new RegExp(`\\b(?:early|late)\\b(?! (?:in )?${M})|\\blater\\b|\\bat night\\b|\\blook\\b`, "i").test(input) && /\b(?:book|booking|reserve|reservation|stay|spend|available|availability|vacancy|vacancies|free|rooms?|space|house|villa|nights?|how much|prices?|rates?|cost)\b|\b(?:how|what) about\b/i.test(input);
+
+/** Who comes and why: next to dates these ask for nothing. */
+const COMPANY = /\b(?:wife|husband|partner|girlfriend|boyfriend|mother|mum|mom|father|dad|parents|sister|brother|friends?|family|birthday|anniversary|honeymoon|vacation)(?:['’]s)?\b/gi;
+/** The question has more in it than the stay: "can we book 8 to 10 January with our dog?" */
+export const asksMore = (input: string, today: string) => isQuestion(input) && !readStay(input.replace(COMPANY, " "), today).clear;
 
 /** The parts of a message that can be read on their own: "8 to 10 January, is breakfast included?" */
 export const partsOf = (input: string) =>
   input
-    .split(/(?<=[?!])\s+|\n+|(?<=[a-z0-9]\.)(?<!\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thurs?|fri|sat|sun)\.)\s+(?=\D)(?!(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|\s*,?\s+(?:and|but|also)\s+(?=(?:can|could|do|does|is|are|what|when|how|where|will)\b)|\s*,\s*(?=(?:can|could|do|does|is|are|what|when|how|where|will)\b)/i)
+    .split(/(?<=[?!])\s+|\n+|(?<=[a-z0-9]\.)(?<!\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thurs?|fri|sat|sun)\.)\s+(?=\D)(?!(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|\s*,?\s+(?:and|but|also)\s+(?=(?:can|could|do|does|is|are|what|when|how|where|who|why|will)\b)|\s*,\s*(?=(?:can|could|do|does|is|are|what|when|how|where|who|why|will)\b)/i)
     .map((part) => part.trim())
     .filter(Boolean);
 
@@ -419,8 +434,78 @@ export function readMethod(input: string): "momo" | "card" | null {
   return /^(?:(?:visa|master|mastercard|amex|credit|debit|bank|other|another|foreign|international) )?cards?$|^(?:visa|mastercard|amex)$/.test(left) ? "card" : null;
 }
 
-/** The guest's intent when the words leave no doubt; null = let the AI read it. */
+const STAFF =
+  "(?:(?:a|an|the|your|some|any|real|live|actual|human|another|proper|customer|hotel) )*(?:persons?|humans?(?: being)?|someone|somebody|some one|anyone|anybody|agents?|staff|managers?|manageress|management|owners?|operators?|representatives?|reps?|receptionists?|reception|front desk|hosts?|attendants?|team|support|customer (?:care|service))(?!['-])\\b";
+const PERSON = [
+  // "Human", "a person please", "manager?"
+  `^(?:(?:hi|hello|hey|please|pls|ok|okay|no|just|sorry|yes)\\W+)*${STAFF}(?:\\W+(?:please|pls|now|thanks|thank you|here|there|available|around))*\\W*$`,
+  // "I want a person", "can I get an agent", "connect me to the manager"
+  `\\b(?:want|wants|need|needs|prefer|require|request|would like|'d like|looking for|waiting for|(?:give|get|find|send|bring) (?:me|us)|(?:can|could|may) (?:i|we) (?:please )?(?:have|get|see|meet|reach)|(?:connect|transfer|put|pass|hand|refer|direct|link) (?:me|us|this)(?: (?:on|over|through))?(?: (?:to|with))?|get (?:hold of|in touch with|through to)|contact|reach|call|phone|ask|ask for|involve) ${STAFF}`,
+  // Anyone they want to talk to, but not "I need to talk to my wife".
+  "\\b(?:speak|talk|chat|speaking|talking|chatting) (?:to|with) (?!(?:my|our|his|her|him|them|their|each|god|you (?:later|soon|tomorrow|then))\\b)(?!(?:a |the |this |some )*(?:ro)?bots?\\b|(?:a |the )?(?:machine|computer|ai)\\b)",
+  // "Can someone call me", "is there anybody I can talk to"
+  `\\b${STAFF} (?:(?:to|who|that|can|could|will|would|should|must|please|there|i|we|just|kindly|from your side) )*(?:calls?|phone|ring|contact|help|assist|answer|reply|respond|write|text|message|talk|speak|chat|explain|get back|reach out|attend)\\b`,
+  `^\\W*(?:is |are )?(?:there )?${STAFF} (?:there|here|available|around|online)\\W*$`,
+  // A call
+  "\\b(?:call|phone|ring) (?:me|us)\\b(?! an? )|\\b(?:give|gimme) (?:me |us )?a (?:call|ring)\\b|\\b(?:want|need|like|get|have|request) (?:a )?(?:phone |voice |video )?(?:call|call-?back)\\b(?! an? )|\\bcall-?back\\b",
+  `\\breal (?:person|human)\\b|\\b(?:not|no|stop|hate|than|don't (?:want|like|need)(?: to (?:talk|speak|chat) (?:to|with))?) (?:(?:a|the|this|your|with|talking|speaking|chatting|to|stupid) )*(?:ro)?bots?\\b`,
+].map((p) => new RegExp(p));
+
+/** Asks for a human being. "I don't need a person" does not. */
+export function wantsPerson(input: string): boolean {
+  const text = input.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  // Each on its own: "I don't want a bot, I want a person".
+  return text.split(/[.,;:!?\n]+|\bbut\b/).some((part) => {
+    const refused = /\b(?:don't|dont|do not|didn't|no) (?:really |actually )?(?:want|need|have to|like|call)\b|\bno need\b|\bnot need\b/.test(part);
+    return PERSON.slice(refused ? -1 : 0).some((p) => p.test(part.trim()));
+  });
+}
+
+const POLITE = "hi hello hey please pls kindly ok okay yes sorry actually so then and just now today thanks thank you i i'd we we'd me us my our the a an this that it is can could would may do how what want like need to for possible";
+const only = (words: string) => {
+  const known = new Set(`${POLITE} ${words}`.split(" "));
+  return (text: string) => (text.match(/[\p{L}\p{N}'-]+/gu) ?? []).every((word) => known.has(word));
+};
+const asksCancel = only("cancel booking reservation stay room dates date link");
+const asksLink = only("pay payment link make send resend share get have where open lost again here new another where's one doesn't not work works working expired broken");
+/** Only words about a booking, and not about its terms or the time after the arrival. */
+const asksBooking = (text: string, more: RegExp) =>
+  !/\b(?:free|fees?|charged?|early|late|later)\b|\b(?:on|at|upon) (?:arrival|check-?in|the)\b/.test(text) && readStay(text.replace(more, " "), "2027-01-02").clear;
+
+/** The intent of a question answers it only when nothing else is asked: "can I pay?", not "can I pay at the hotel?". */
+function answersQuestion(intent: Intent, text: string): boolean {
+  switch (intent) {
+    case "person":
+      return true;
+    case "greeting":
+      return !/\bmenu\b/.test(text);
+    case "cancel":
+      return asksCancel(text);
+    case "link":
+      return asksLink(text);
+    case "change":
+      return asksBooking(text, /\b(?:reschedule|postpone|extend|shorten|number|guests?|people|persons?|add|cancel)\b/g);
+    case "book":
+      return asksBooking(text, /\b(?:help|assist|again)\b/g);
+    case "rooms":
+      return !/\btake\b/.test(text) && asksBooking(text, /\b(?:see|show|view|photos?|pictures?|suite|more|your|some)\b/g);
+    case "price":
+      // "Is the price per person?" is not answered by the prices.
+      if (/\bget for\b/.test(text)) return false;
+      return !/^\W*(?:is|are|does|do|will|would|can|could|may|why)\b/.test(text) || /\b(?:know|get|have|see|send|give|tell)(?: me| us)? (?:the|your) (?:prices?|rates?|cost)\b/.test(text);
+    default:
+      return false;
+  }
+}
+
+/** The guest's intent when the words leave no doubt; null = let the AI read it, or a person. */
 export function readIntent(input: string): Intent | null {
+  if (wantsPerson(input)) return "person";
+  const intent = intentOf(input);
+  return intent && isQuestion(input) && !answersQuestion(intent, input.toLowerCase().replace(/[’`]/g, "'").trim()) ? null : intent;
+}
+
+function intentOf(input: string): Intent | null {
   const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
   const question = text.includes("?") || /^(?:can|could|do|does|is|are|what|when|how|where|if|will|may)\b/.test(text);
   const negated = /\b(?:not|never|if|once|when|before|after|later|unless|will)\b|n't\b/.test(text);
@@ -429,7 +514,6 @@ export function readIntent(input: string): Intent | null {
   // A question about cancelling ("is there a fee to cancel") asks for nothing to be cancelled.
   if (!negated && !extras && !/polic|refund|\bfree\b|\bfees?\b|charge|cost|penalt/.test(text) && /\bcancel\b/.test(text) && (!question || /\b(?:can|could|would|will) (?:i|we|you) (?:please |just )?cancel\b|\b(?:want|like|need) to cancel\b/.test(text))) return "cancel";
   if (/^(?:never ?mind|forget it|stop)\W*$/.test(text)) return "cancel";
-  if (/\b(?:speak|talk|chat) (?:to|with) (?:a |an |the |some)?(?:person|human|someone|somebody|one|manager|owner|agent|staff)|\bcall me\b|\breal person\b/.test(text)) return "person";
   const MINE = "(?:(?:my|the|our|it|this|these|those|to|a|an|another|other|different|new|booking|stay|reservation|number|of) )*";
   if (
     !negated && !extras &&

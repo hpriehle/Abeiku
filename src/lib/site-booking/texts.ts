@@ -44,6 +44,7 @@ export const T = {
   summary: (what: string, guests: number, name: string, total: number) => `${what}, ${people(guests)}, for ${name}. The total is ${money(total)}. Shall we go ahead?`,
   change: "What would you like to change?",
   method: "How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars.",
+  methods: "You can pay with Mobile Money or a card, through a link we send you here. Mobile Money and Ghana cards are charged in cedis, other cards in US dollars.",
   pay: (what: string, amount: string, minutes: number) =>
     `${what} is held for you for ${minutes} minute${minutes === 1 ? "" : "s"}. The amount to pay is ${amount}. We'll write to you here once the payment arrives.`,
   otherMethod: (method: "momo" | "card") =>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil } from "./read";
+import { isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, wantsPerson } from "./read";
 
 const TODAY = "2027-01-02"; // a Saturday
 const range = (from: string, to?: string) => (to ? { checkIn: from, checkOut: to } : { checkIn: from });
@@ -148,3 +148,37 @@ it.each([
   ["is there a fee to cancel?", null], ["cancel the breakfast", null], ["Can you cancel my booking please", "cancel"], ["can you change the sheets in our room", null], ["do you have other rooms?", null], ["change to 15 to 17 January", "change"],
   ["how much is breakfast?", null], ["book a table for dinner", null], ["I want to book a room with breakfast", "book"], ["photos of the menu", null],
 ])("intent, guessing less: %s", (text, intent) => expect(readIntent(text)).toBe(intent));
+
+describe("a request for a person", () => {
+  it.each([
+    "I want a person", "I need a person", "can someone call me", "human", "agent", "staff", "manager", "Human please", "a person", "a real person", "Manager?", "I want to speak to a person", "I need a human being", "give me a human", "can I get an agent",
+    "connect me to the manager", "put me through to reception", "customer care", "I'd like someone to help me", "please call me", "call me back please", "give me a call", "can I talk to Dan?", "let me talk to the owner", "is anyone there", "anybody there?",
+    "I don't want a bot, I want a person", "not a bot please", "stop the bot", "I don't want to talk to a robot", "someone should call us", "could a member of staff or a manager help me", "I paid but I need a person", "2 people, and I want to talk to someone", "I'd prefer a human", "need an agent", "is there somebody I can talk to",
+  ])("%s", (text) => {
+    expect(wantsPerson(text)).toBe(true);
+    expect(readIntent(text)).toBe("person");
+  });
+  it.each([
+    "1 person", "one person", "2 people", "just me", "for 1 person", "we are 3 people", "I want a room for 1 person", "I need a room for a person", "I want to book for one person", "I need to talk to my wife first", "I don't need a person", "Ama Mensah", "Grace Manager", "book", "yes",
+    "8 to 10 January for 2 people", "I want the entire house", "I'd like to pay", "talk to you later", "price per person", "I want to book a room", "can we come with 4 people",
+  ])("not: %s", (text) => expect(wantsPerson(text)).toBe(false));
+  it("a person is no guest count", () => {
+    expect(["a person", "I want a person", "a room for a person", "1 person", "one person", "one adult"].map((text) => readGuests(text, true))).toEqual([null, null, null, 1, 1, 1]);
+  });
+});
+
+it("a question is understood only when nothing else is in it", () => {
+  for (const [text, intent] of [["can I pay?", "link"], ["how do I pay?", "link"], ["can you send the link again?", "link"], ["can I book a room?", "book"], ["can I change my dates?", "change"], ["can I cancel my booking?", "cancel"], ["what is the price?", "price"], ["how much is it per night?", "price"], ["can I see photos of the house?", "rooms"]] as const)
+    expect(readIntent(text), text).toBe(intent);
+  for (const text of [
+    "can I pay at the property?", "can I pay at the hotel?", "can I pay on check-in?", "can I pay on arrival?", "can I pay in cash?", "can I pay in two parts?", "can I book with my dog?", "can I book a room with a balcony?", "can I book on arrival?", "can I change my booking for free?", "can I change the dates on arrival?",
+    "can I cancel on arrival?", "will you cancel my booking?", "is the price per person?", "yes?", "confirmed?", "menu?", "do you have photos of the pool?", "who do I pay", "would you cancel it for a storm",
+  ]) expect(readIntent(text), text).toBeNull();
+});
+
+it("questions by how they start, and a date in May", () => {
+  for (const text of ["who will meet us", "why is it so far", "may we bring a cake", "will it rain", "Thanks, is parking included", "have you got a fridge", "isn't there a fan", "Ama, what time is lunch", "8 to 10 January. does it have a fan"]) expect(isQuestion(text), text).toBe(true);
+  for (const text of ["May 5 to 7", "May", "may or june", "any is fine", "thanks, 2 people"]) expect(isQuestion(text), text).toBe(false);
+  for (const text of ["any balcony", "will dogs bother you", "may pets swim"]) expect(readName(text), text).toBeNull();
+  for (const text of ["Will Smith", "will smith", "May Ansah Boateng"]) expect(readName(text), text).toBe(text);
+});

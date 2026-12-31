@@ -38,7 +38,12 @@ wants to stay and names the days. Then: exact days are used and shown in the nex
 "first weekend of March", "8/1", a day almost a year away, or days only the AI could read) are asked back first ("Do you mean …?"); and words
 that leave a choice ("Easter weekend", "a weekend in March", "next Friday", a weekday that doesn't fit its date) get "Which exact dates…?" with the date page.
 
+**A request for a person comes before everything else** (`wantsPerson()` in `read.ts`): "I want a person", "can someone call me", "manager", at any step. "A person" is never a
+guest count; "1 person" and "one person" are.
+
 **A question is answered first**, by the AI from the facts or by handing it to a person, and then the open question is asked again as a second message.
+The bot answers a question itself only when every word of it is about something it knows (`answersQuestion()`): "can I pay?" gets the link, "can I pay at the hotel?" a person. What the AI
+makes of a question other than an answer from the facts also goes to a person. So no question gets only the open question or the pay link back.
 A question is never a name or a change of a paid stay, and a day in it counts only when it asks for a stay, a price or free days. Dates about a year away or more show their year. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
@@ -108,6 +113,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - {Entire House, Fri 8 to Sun 10 January}, {2 guests}, for {name}. The total is {GH₵4,000}. Shall we go ahead? [Yes] [Change something] [Cancel]
 - What would you like to change? [Dates] [Guests] [Cancel]
 - How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. [MoMo or Ghana card] [Other card]
+- You can pay with Mobile Money or a card, through a link we send you here. Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. *("can I pay by card?" or "how do I pay?" before the link; then the open question)*
 - {Entire House, Fri 8 to Sun 10 January} is held for you for {30} minutes. The amount to pay is {GH₵4,000}. We'll write to you here once the payment arrives. [Pay now]
 - Yes, you can pay with {another card, in US dollars}. We'd send a new link in place of the one you have. Which would you like? [Keep this link] [Other card]
 - Yes, you can pay with {Mobile Money or a Ghana card, in cedis}. *(the same the other way round)* [Keep this link] [MoMo or Ghana card]
