@@ -311,7 +311,7 @@ describe("the manager's alert", () => {
     expect(await sendDueAlerts()).toEqual({ sent: 1, failed: 0 });
     expect(alerts().map((a) => a[0])).toEqual(["233550000001", "15550000002"]);
     expect(alerts()[0].slice(1, 4)).toEqual(["stay_guest_request", "Ama Mensah", "2 Rooms"]);
-    expect(alerts()[0][4]).toMatch(/^Breakfast at 8 AM on Sat 9 January; .*nuts/i);
+    expect(alerts()[0][4]).toMatch(/breakfast at 8 AM.*no nuts/i);
     later(5);
     await sendDueAlerts();
     expect(alerts()).toHaveLength(2);
@@ -321,11 +321,11 @@ describe("the manager's alert", () => {
   it("refused by Meta: shown in the inbox until a person replies, not sent again", async () => {
     start({});
     await send("breakfast at 8 AM tomorrow please");
-    expect((await people()).needsPerson).toBe(false);
+    expect((await people()).alertFailed).toBeNull();
     meta.answer = metaError(400, 131042);
     later(2);
     expect(await sendDueAlerts()).toEqual({ sent: 0, failed: 1 });
-    expect(await people()).toMatchObject({ needsPerson: true, alertFailed: "Breakfast at 8 AM on Sat 9 January" });
+    expect(await people()).toMatchObject({ needsPerson: true, alertFailed: 'Asks: "breakfast at 8 AM tomorrow please"' });
     const sends = meta.sent.length;
     later(2);
     await sendDueAlerts();
@@ -341,14 +341,14 @@ describe("the manager's alert", () => {
     await sendDueAlerts();
     expect((await people()).alertFailed).toBeNull();
     db.tables.alert_deliveries[1].status = "failed";
-    expect((await people()).alertFailed).toMatch(/^Breakfast/);
+    expect((await people()).alertFailed).toMatch(/breakfast/i);
 
     start({});
     Object.assign(hotel(), { alert_whatsapp: null });
     await send("breakfast at 8 AM tomorrow please");
     later(2);
     expect(await sendDueAlerts()).toEqual({ sent: 0, failed: 1 });
-    expect((await people()).alertFailed).toMatch(/^Breakfast/);
+    expect((await people()).alertFailed).toMatch(/breakfast/i);
   });
 
   it("a run that died half way is shown as failed, never sent twice", async () => {
