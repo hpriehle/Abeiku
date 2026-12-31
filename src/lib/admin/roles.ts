@@ -11,6 +11,7 @@ const MANAGER_PREFIXES = [
   "/admin/calendar",
   "/admin/bookings",
   "/api/admin/chats",
+  "/api/admin/chat-bot",
   "/api/admin/whatsapp-booked",
   "/api/admin/bookings",
   "/api/admin/calendar",
