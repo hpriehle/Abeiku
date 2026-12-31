@@ -21,6 +21,8 @@ export const T = {
   dates: "What dates would you like to stay?",
   datesForPrice: "What dates would you like to stay? We'll show you the price of each option.",
   nights: (from: string) => `Arriving ${from}. How many nights would you like to stay?`,
+  datesExact: "Which exact dates would you like to stay?",
+  datesMean: (dates: string) => `Do you mean ${dates}?`,
   datesPast: "That day has already passed. What dates would you like to stay?",
   datesOrder: "Checkout has to be after check-in. What dates would you like to stay?",
   datesRefused: "We can take bookings of up to 30 nights, up to 18 months ahead. What other dates would suit you?",
@@ -29,7 +31,7 @@ export const T = {
   otherDates: "What other dates would suit you?",
 
   // Guests and options
-  guests: "How many guests will stay?",
+  guests: (dates: string) => `How many guests will stay ${dates}?`,
   tooMany: (n: number) => `Aracuya sleeps up to 6 guests. A person from our team will write to you here about ${n} guests.`,
   tooFew: (guests: number) => `We have no option free for ${people(guests)} on those dates.`,
   options: (dates: string, tiers: Tier[]) =>
@@ -46,6 +48,8 @@ export const T = {
   priceChanged: (total: number) => `The price has changed since we last checked: the total is now ${money(total)}. `,
 
   // After the pay link
+  keepOrCancel: (what: string) => `${what} is still held for you. Would you like to keep these dates or cancel them?`,
+  keepOrChange: (what: string, dates: string) => `${what} is still held for you. To change ${dates ? `to ${dates}` : "your booking"}, we cancel this first. Would you like to keep these dates or cancel them?`,
   waiting: "We're waiting for the payment. It can take a few minutes, and we'll write to you as soon as it arrives.",
   confirmed: (what: string) => `Your payment has arrived and you're booked: ${what}.`,
   ended: "That payment link has ended and the dates are free again. Would you like to start again?",
@@ -53,6 +57,8 @@ export const T = {
   released: "The dates are released and nothing is booked. Please don't use the old payment link.",
   releasedForChange: "Please don't use the old payment link, we'll make a new one.",
   dropped: "No problem, nothing is booked.",
+
+  bye: "We look forward to seeing you.",
 
   // A person takes over
   person: "A person from our team will answer you here.",
@@ -93,6 +99,8 @@ export const B = {
   card: "Other card",
   pay: "Pay now",
   again: "Same dates",
+  keep: "Keep my dates",
+  release: "Cancel them",
 } as const;
 
 /** Codes that say our side is broken, not the guest's request. */

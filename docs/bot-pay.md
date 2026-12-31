@@ -25,11 +25,21 @@ Confirmed" before any payment. "You're booked" also needs `LIFECYCLE_CRON_ENABLE
 
 State is in `conversations.context.site`. Each attempt has one idempotency key, stored with the question how to pay; the same
 details and way to pay use the same key again, so a double tap gets one hold and one link. Other details or `key_used` get a new one.
-Another way to pay (button, or words like "card") replaces the hold and says not to use the old link. Changing dates, guests or rooms, and cancelling, release the hold first.
+Another way to pay (button, or words like "card") replaces the hold and says not to use the old link. 
+**With a pay link open, nothing the guest types releases the hold.** A clear wish to change or cancel gets a question with two buttons, and only the
+tap on "Cancel them" releases it; other dates the guest named are used after that tap. "I will pay tomorrow" gets the link again with the minutes left.
 Ended holds are remembered (the last 3): their Mobile Money page may still take money, and "I paid" then finds it.
 
 The report's `source` (`whatsapp_bot` or null) is kept in `referral_booking_events.payload`. `bookings.source` stays
 `aracuya_web`: the calendar sync finds the row by that value.
+
+**Dates are never guessed** (`readStay()` in `read.ts`). A message gives dates only when every word in it is about a booking, or it says the guest
+wants to stay and names the days. Then: exact days are used and shown in the next question; days that could mean something else ("this weekend",
+"first weekend of March", "8/1", a day almost a year away, or days only the AI could read) are asked back first ("Do you mean …?"); and words
+that leave a choice ("Easter weekend", "a weekend in March", "next Friday", a weekday that doesn't fit its date) get "Which exact dates…?" with the date page.
+
+**A question is answered first**, by the AI from the facts or by handing it to a person, and then the open question is asked again as a second message.
+A question is never a name, a date or a change of a paid stay. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
 35 minutes, so those look taken: for 40 minutes after that message the bot points to the link in it instead of saying "taken". Asked
@@ -76,6 +86,8 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 **Dates**
 - What dates would you like to stay? [Pick dates]
 - What dates would you like to stay? We'll show you the price of each option. [Pick dates]
+- Which exact dates would you like to stay? [Pick dates]
+- Do you mean {Fri 5 to Sun 7 March}? [Yes] [Other dates]
 - Arriving {Fri 8 January}. How many nights would you like to stay?
 - That day has already passed. What dates would you like to stay?
 - Checkout has to be after check-in. What dates would you like to stay?
@@ -84,7 +96,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - Sorry, {dates} is already taken. What other dates would suit you? [Pick dates]
 
 **Guests and options**
-- How many guests will stay?
+- How many guests will stay {Fri 8 to Sun 10 January}?
 - Aracuya sleeps up to 6 guests. A person from our team will write to you here about {8} guests.
 - We have no option free for {4 guests} on those dates. What other dates would suit you? [Pick dates]
 - {dates} is free: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total / Which would you like? [1 Room] [2 Rooms] [Entire House]
@@ -99,6 +111,8 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - The price has changed since we last checked: the total is now {GH₵4,200}. *(in front of the text above)*
 
 **After the pay link**
+- {Entire House, Fri 8 to Sun 10 January} is still held for you. Would you like to keep these dates or cancel them? [Keep my dates] [Cancel them]
+- {Entire House, Fri 8 to Sun 10 January} is still held for you. To change {to Fri 15 to Sun 17 January / your booking}, we cancel this first. Would you like to keep these dates or cancel them? [Keep my dates] [Cancel them]
 - We're waiting for the payment. It can take a few minutes, and we'll write to you as soon as it arrives.
 - Your payment has arrived and you're booked: {stay}.
 - That payment link has ended and the dates are free again. Would you like to start again? [Same dates] [Other dates] [Cancel]
@@ -109,6 +123,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - Sorry, {dates} has just been taken. *(then other dates, as above)*
 - That was a lot of tries in a short time. Please wait about 10 minutes, then choose how to pay again.
 - We're using your newest choice.
+- We look forward to seeing you. *(a paid guest says "see you Friday")*
 
 **A person takes over**
 - A person from our team will answer you here.
