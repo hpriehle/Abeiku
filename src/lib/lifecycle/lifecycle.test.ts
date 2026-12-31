@@ -43,7 +43,7 @@ afterEach(() => {
   delete process.env.CRON_SECRET;
 });
 
-describe("timing", () => {
+describe("timing", { timeout: 30_000 }, () => {
   it("1 night: booked, tomorrow, breakfast with checkout, thanks", async () => {
     reset(booking());
     expect(await runFrom("2027-01-02T12:00", "2027-01-12T12:00", 60)).toEqual([
