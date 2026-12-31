@@ -46,7 +46,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { hotelSlug } = await params;
   const { phone } = form;
   const sends = () => supabase.from("whatsapp_form_sends");
-  const alert = (what: string, err?: unknown) => opsAlert("whatsapp-form-message", `Booking form WhatsApp for ${hotelSlug}: ${what}`, err);
+  // One alert kind per booking: the hourly limit must not hide the next guest.
+  const alert = (what: string, err?: unknown) => opsAlert(`whatsapp-form-message:${form.booking_ref}`, `Booking form WhatsApp for ${hotelSlug}, booking ${form.booking_ref}: ${what}`, err);
 
   try {
     const hotel = await getHotelBySlug(hotelSlug);

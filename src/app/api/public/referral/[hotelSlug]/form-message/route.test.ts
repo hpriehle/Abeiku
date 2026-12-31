@@ -33,6 +33,18 @@ const meta = async (value: object) => {
 const failsLater = (id: string) => meta({ statuses: [{ id, status: "failed", timestamp: "1798000000", recipient_id: PHONE, errors: [{ code: 131042, title: "Business eligibility payment issue" }] }] });
 const guestWrites = (id: string) =>
   meta({ contacts: [{ profile: { name: "Ama M" }, wa_id: PHONE }], messages: [{ from: PHONE, id, timestamp: "1798000000", type: "text", text: { body: "Is it still free?" } }] });
+const personReplies = () => {
+  const body = webhookBody("smb_message_echoes", { message_echoes: [{ from: "233597957528", to: PHONE, id: "wamid.E1", timestamp: "1798000100", type: "text", text: { body: "Hi Ama, Dan here" } }] });
+  return webhook.POST(new NextRequest("http://x", { method: "POST", body, headers: { "x-hub-signature-256": signBody(body, "app-secret") } }));
+};
+const preview = () => rows("conversations")[0].last_message_preview;
+const queued = () => rows("whatsapp_hub_outbox").map((r) => r.payload as Record<string, unknown>);
+/** Alert lines logged since the last call. */
+const alerts = () => {
+  const calls = vi.mocked(console.error).mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[ops-alert]"));
+  vi.mocked(console.error).mockClear();
+  return calls;
+};
 const rows = (table: string) => fakes.tables[table] ?? [];
 const realFetch = globalThis.fetch;
 
@@ -62,7 +74,7 @@ beforeEach(() => {
     sends.push(row);
     return row.id;
   };
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {}).mockClear();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   Object.assign(process.env, {
     ABEIKU_REFERRAL_SECRET: "secret", WHATSAPP_APP_SECRET: "app-secret", WHATSAPP_HUB_SYNC_HOTELS: "aracuya",
@@ -157,23 +169,59 @@ describe("POST /api/public/referral/[hotelSlug]/form-message", () => {
     fakes.metaAnswer = REFUSAL;
     expect(await post()).toEqual({ status: 200, body: { sent: false, reason: "refused" } });
     expect(rows("chat_messages")).toMatchObject([{ body: TEXT, wa_status: "failed", wa_error: "131042: Business eligibility payment issue" }]);
-    expect(rows("whatsapp_hub_outbox")).toEqual([]); // no WhatsApp id, so nothing the hub can key on
+    expect(preview()).toBe(`Not delivered: ${TEXT}`.slice(0, 100));
+    const id = rows("chat_messages")[0].wa_message_id;
+    expect(id).toMatch(/^unsent\./);
+    expect(queued()).toMatchObject([
+      { event: "message", id, type: "template", sent_from: "abeiku", body: TEXT },
+      { event: "status", id, status: "failed", error: "131042: Business eligibility payment issue" },
+    ]);
     fakes.metaAnswer = null;
     expect(await post()).toEqual(SENT);
+    expect(preview()).toBe(TEXT.slice(0, 100));
   });
 
   it("refused later by status webhook: failed in the inbox, and a retry sends", async () => {
     expect(await post()).toEqual(SENT);
     await failsLater("wamid.OUT1");
     expect(rows("chat_messages")).toMatchObject([{ wa_status: "failed", wa_error: "131042: Business eligibility payment issue" }]);
+    expect(preview()).toBe(`Not delivered: ${TEXT}`.slice(0, 100));
+    expect(queued().at(-1)).toMatchObject({ event: "status", id: "wamid.OUT1", status: "failed" });
+    expect(alerts()).toEqual(["[ops-alert] whatsapp-form-message:ABC123: Booking form WhatsApp for aracuya, booking ABC123: failed after sending (131042)"]);
     expect(await post()).toEqual(SENT);
+    expect(preview()).toBe(TEXT.slice(0, 100));
     expect(await post()).toEqual(DUPLICATE);
+  });
+
+  it("a late failure doesn't relabel a chat a person has since answered; a reply clears the label", async () => {
+    await post();
+    await personReplies();
+    await failsLater("wamid.OUT1");
+    expect(preview()).toBe("Hi Ama, Dan here");
+    fakes.tables.conversations = [];
+    fakes.tables.chat_messages = [];
+    fakes.metaAnswer = REFUSAL;
+    await post({ booking_ref: "P2", dates: "c" });
+    expect(preview()).toMatch(/^Not delivered: /);
+    await personReplies();
+    expect(preview()).toBe("Hi Ama, Dan here");
+  });
+
+  it("every failed booking raises its own alert, without phone or name", async () => {
+    fakes.metaAnswer = REFUSAL;
+    await post({ booking_ref: "A1" });
+    await post({ booking_ref: "A2", phone: "233200000002" });
+    const lines = alerts();
+    expect(lines.map((l) => l.split(" ")[1])).toEqual(["whatsapp-form-message:A1:", "whatsapp-form-message:A2:"]);
+    expect(lines.join()).not.toMatch(/2332000|Ama/);
   });
 
   it("no clear answer from Meta: shown as failed, and not sent again by itself", async () => {
     fakes.metaAnswer = { status: 503, body: {} };
     expect(await post()).toEqual({ status: 200, body: { sent: false, reason: "unconfirmed" } });
     expect(rows("chat_messages")).toMatchObject([{ wa_status: "failed" }]);
+    expect(preview()).toMatch(/^Not delivered: /);
+    expect(queued().map((e) => e.status ?? e.event)).toEqual(["message", "failed"]);
     fakes.metaAnswer = null;
     expect(await post()).toEqual(DUPLICATE);
   });

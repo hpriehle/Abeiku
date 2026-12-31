@@ -9,6 +9,9 @@ import { queueMessage } from "./hub-sync";
 
 // --- Message Logging ---
 
+/** The inbox list's line for a message; a failed one says so until the next message replaces it. */
+const preview = (body: string | null, failed: boolean) => (failed ? `Not delivered: ${body ?? ""}` : body)?.slice(0, 100) ?? null;
+
 export interface LogMessageParams {
   hotelId: string;
   conversationId: string;
@@ -43,7 +46,8 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
     message_type: params.messageType,
     body: params.body,
     raw_payload: params.rawPayload ?? {},
-    wa_message_id: params.waMessageId,
+    // A refused message has no id from Meta; Siteboard needs one to show it.
+    wa_message_id: params.waMessageId ?? (params.waFailure ? `unsent.${crypto.randomUUID()}` : undefined),
     ...(params.waFailure ? { wa_status: "failed", wa_error: params.waFailure, wa_status_at: new Date().toISOString() } : {}),
     sender_type: params.senderType,
     sender_name: params.senderName,
@@ -63,7 +67,7 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
     .from("conversations")
     .update({
       last_message_at: new Date().toISOString(),
-      last_message_preview: params.body?.slice(0, 100) ?? null,
+      last_message_preview: preview(params.body, !!params.waFailure),
     })
     .eq("hotel_id", params.hotelId)
     .eq("phone", params.phone)
@@ -88,6 +92,21 @@ export async function recordMessage(params: LogMessageParams): Promise<boolean> 
   } catch (err) {
     console.error("[ChatLogger] recordMessage failed:", err);
     return false;
+  }
+}
+
+/** A stored message failed after Meta took it: say so in the inbox list, if it is still the chat's last message. Never throws. */
+export async function markPreviewFailed(conversationId: string, body: string | null): Promise<void> {
+  if (!body) return;
+  try {
+    const { error } = await supabase
+      .from("conversations")
+      .update({ last_message_preview: preview(body, true) })
+      .eq("id", conversationId)
+      .eq("last_message_preview", preview(body, false));
+    if (error) console.error("[ChatLogger] markPreviewFailed error:", error.message);
+  } catch (err) {
+    console.error("[ChatLogger] markPreviewFailed failed:", err);
   }
 }
 
