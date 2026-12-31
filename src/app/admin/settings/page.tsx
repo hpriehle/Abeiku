@@ -1,4 +1,4 @@
-import { CalendarRange, CreditCard } from "lucide-react";
+import { CalendarRange, CreditCard, Info } from "lucide-react";
 import { listHotelFeeds } from "@/lib/db/hotel-feeds";
 import { SYNC_HOTEL_SLUG } from "@/lib/bookings/feeds";
 import { redirect } from "next/navigation";
@@ -12,6 +12,8 @@ import { alertEmailOf } from "@/lib/db/alert-email";
 import { AlertWhatsAppForm } from "./AlertWhatsAppForm";
 import { alertWhatsAppOf } from "@/lib/db/alert-whatsapp";
 import { NotificationSettings } from "./notifications/NotificationSettings";
+import { menuItems } from "@/lib/guest-requests/order";
+import type { GuestInfoHotel } from "@/lib/guest-requests";
 import { adminFeatures } from "@/lib/admin/features";
 import { canManageTeam } from "@/lib/admin/roles";
 
@@ -173,6 +175,8 @@ export default async function SettingsPage({
   const momoConnected = hotel.momo_phone_verified;
   const paystackConnected = !!hotel.paystack_subaccount_code;
   const googleReviewsConnected = !!hotel.google_place_id;
+  const info = hotel as GuestInfoHotel;
+  const guestInfoSet = !!(info.wifi_password || info.wifi_name || info.breakfast_hours || info.house_notes || menuItems(info).length);
 
   return (
     <div className="admin-page">
@@ -229,6 +233,14 @@ export default async function SettingsPage({
               connected={waConnected}
               statusLabel={waConnected ? "Connected" : "Not configured"}
               href="/admin/settings/whatsapp"
+            />
+            <ServiceTile
+              logo={<Info className="size-8 text-[#2D4A3E] shrink-0" aria-hidden="true" />}
+              name="Guest info"
+              tooltip="Wifi, breakfast hours, meals and house notes the WhatsApp bot may tell booked guests"
+              connected={guestInfoSet}
+              statusLabel={guestInfoSet ? "Filled in" : "Empty"}
+              href="/admin/settings/guest-info"
             />
             <ServiceTile
               logo={<GoogleBusinessLogo className="w-8 h-8" />}

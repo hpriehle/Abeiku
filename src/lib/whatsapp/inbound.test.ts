@@ -1,6 +1,19 @@
 import { describe, it, expect, vi } from "vitest";
-import { processInbound, isBookingBotEnabled, inboundPreview, type InboundDeps } from "./inbound";
+import type { Hotel } from "@/lib/db";
+import { processInbound as run, isBookingBotEnabled, inboundPreview, type InboundDeps } from "./inbound";
 import type { Conversation, WhatsAppMessage } from "./types";
+
+// People and stays have their own tests (src/lib/guest-requests); here nobody replied and nobody is booked.
+vi.mock("@/lib/guest-requests", () => ({
+  answerBooked: async () => false,
+  asksText: () => "",
+  botIsQuiet: async () => false,
+  markNeedsPerson: async () => {},
+  paidStay: async () => null,
+  requestForManager: async () => {},
+}));
+const processInbound = (d: InboundDeps, hotel: Pick<Hotel, "id" | "whatsapp_booking_bot_enabled">, m: WhatsAppMessage, phone: string, name?: string) =>
+  run(d, hotel as Hotel, m, phone, name);
 
 const msg: WhatsAppMessage = { from: "233200000000", id: "wamid.1", timestamp: "1", type: "text", text: { body: "Do you have a room on Friday?" } };
 
@@ -51,12 +64,13 @@ describe("WhatsApp booking bot switch (F2 item 3)", () => {
     expect(d.handleMessage).not.toHaveBeenCalled();
   });
 
-  it("bot on: hands the message to the booking flow", async () => {
-    const d = deps();
+  it("bot on: stores the message, then hands it to the booking flow", async () => {
+    const d = deps({});
     const out = await processInbound(d, { id: "h1", whatsapp_booking_bot_enabled: true }, msg, msg.from, "Ama");
     expect(out).toBe("bot");
     expect(d.handleMessage).toHaveBeenCalledWith(msg, msg.from, "Ama");
-    expect(d.recordMessage).not.toHaveBeenCalled(); // the bot logs it itself
+    expect(d.recordMessage).toHaveBeenCalledTimes(1);
+    expect(d.recordMessage.mock.invocationCallOrder[0]).toBeLessThan(d.handleMessage.mock.invocationCallOrder[0]);
   });
 
   it("first message of a chat: onNewChat once, after the message is stored", async () => {

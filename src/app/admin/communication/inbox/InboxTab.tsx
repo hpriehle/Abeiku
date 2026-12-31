@@ -8,6 +8,9 @@ import { ReplyBox } from "./ReplyBox";
 import { BookedPanel } from "./BookedPanel";
 import { apiRequest } from "@/lib/admin/api-client";
 import { ErrorNotice } from "../../useAdminAction";
+import type { InboxPeople } from "@/lib/guest-requests/chats";
+import { groupChats } from "./groups";
+import { PeopleBar } from "./PeopleBar";
 
 const STATE_FILTERS = [
   { value: "", label: "All" },
@@ -49,11 +52,14 @@ function isLive(dateStr: string | null): boolean {
 export function InboxTab({
   initialConversations,
   initialTotal,
+  initialPeople,
   botOn,
   canOpenTemplates,
 }: {
   initialConversations: ConversationListItem[];
   initialTotal: number;
+  /** Null when it could not be read: the list is then a plain one. */
+  initialPeople: InboxPeople | null;
   botOn: boolean;
   /** A manager can't open the templates page. */
   canOpenTemplates: boolean;
@@ -67,7 +73,16 @@ export function InboxTab({
   const [stateFilter, setStateFilter] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const selectedConv = conversations.find((c) => c.id === selectedId);
+  const [people, setPeople] = useState(initialPeople);
+  const loadPeople = useCallback(
+    () => apiRequest<InboxPeople>("/api/admin/chat-bot").then((r) => r.ok && setPeople(r.data)),
+    []
+  );
+  // Staying, booked and waiting guests are always in the list, however old their chat is.
+  const pinned = people?.pinned ?? [];
+  const selectedConv = [...conversations, ...pinned].find((c) => c.id === selectedId);
+  const selectedPeople = selectedId ? people?.chats[selectedId] : undefined;
+  const groups = groupChats(conversations, people, { search, state: stateFilter });
 
   const [listError, setListError] = useState<string | null>(null);
   const [messagesError, setMessagesError] = useState<string | null>(null);
@@ -151,6 +166,7 @@ export function InboxTab({
         );
         setTotal(r.data.total);
       });
+      loadPeople();
       if (selectedId) {
         apiRequest<{ messages?: ChatMessage[] }>(`/api/admin/chats/conversations/${selectedId}/messages`, {
           fallbackError: "",
@@ -160,7 +176,7 @@ export function InboxTab({
       }
     }, 15000);
     return () => clearInterval(timer);
-  }, [loadConversations, selectedId]);
+  }, [loadConversations, loadPeople, selectedId]);
 
   // Handle sending a reply
   const handleSendReply = async (message: string) => {
@@ -207,6 +223,8 @@ export function InboxTab({
           : c
       )
     );
+    // The reply clears "Needs a person" and quiets the bot.
+    loadPeople();
   };
 
   const handleLoadMore = async () => {
@@ -259,50 +277,71 @@ export function InboxTab({
         {/* Conversation list */}
         <div className="flex-1 overflow-y-auto">
           <ErrorNotice message={listError} onDismiss={() => setListError(null)} className="m-3" />
-          {conversations.length === 0 && (
+          {groups.length === 0 && (
             <p className="text-sm text-gray-500 text-center py-8">No conversations found</p>
           )}
-          {conversations.map((conv) => (
-            <button
-              key={conv.id}
-              onClick={() => selectConversation(conv.id)}
-              className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-gray-50 transition-colors ${
-                selectedId === conv.id ? "bg-gray-50" : ""
-              }`}
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-sm font-medium text-gray-900 truncate">
-                  {conv.guest_name || conv.phone}
-                </span>
-                <span className="text-[10px] text-gray-500 shrink-0 ml-2">
-                  {formatRelativeTime(conv.last_message_at)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${STATE_COLORS[conv.guest_state] ?? "bg-gray-100 text-gray-600"}`}
-                >
-                  {conv.guest_state.replace("_", " ")}
-                </span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                    isLive(conv.last_message_at)
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-gray-100 text-gray-600"
-                  }`}
-                >
-                  {isLive(conv.last_message_at) ? "Live" : "Idle"}
-                </span>
-                {conv.unread_count > 0 && (
-                  <span className="w-4 h-4 rounded-full bg-[#2D4A3E] text-white text-[10px] flex items-center justify-center font-medium">
-                    {conv.unread_count}
-                  </span>
-                )}
-              </div>
-              {conv.last_message_preview && (
-                <p className="text-xs text-gray-500 mt-1 truncate">{conv.last_message_preview}</p>
+          {groups.map((group) => (
+            <section key={group.key} aria-label={group.label ?? "Conversations"}>
+              {group.label && (
+                <h2 className="sticky top-0 z-[1] flex justify-between px-4 py-1.5 bg-gray-100 text-xs font-semibold text-gray-700">
+                  {group.label}
+                  <span className="font-normal text-gray-600">{group.chats.length}</span>
+                </h2>
               )}
-            </button>
+              {group.chats.map((conv) => {
+                const info = people?.chats[conv.id];
+                return (
+                  <button
+                    key={conv.id}
+                    onClick={() => selectConversation(conv.id)}
+                    className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-gray-50 transition-colors ${
+                      selectedId === conv.id ? "bg-gray-50" : ""
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-medium text-gray-900 truncate">
+                        {conv.guest_name || conv.phone}
+                      </span>
+                      <span className="text-[10px] text-gray-500 shrink-0 ml-2">
+                        {formatRelativeTime(conv.last_message_at)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {info?.needsPerson && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-800 whitespace-nowrap">
+                          Needs a person
+                        </span>
+                      )}
+                      {!info?.stay && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${STATE_COLORS[conv.guest_state] ?? "bg-gray-100 text-gray-600"}`}
+                        >
+                          {conv.guest_state.replace("_", " ")}
+                        </span>
+                      )}
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                          isLive(conv.last_message_at)
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {isLive(conv.last_message_at) ? "Live" : "Idle"}
+                      </span>
+                      {conv.unread_count > 0 && (
+                        <span className="w-4 h-4 rounded-full bg-[#2D4A3E] text-white text-[10px] flex items-center justify-center font-medium">
+                          {conv.unread_count}
+                        </span>
+                      )}
+                    </div>
+                    {info?.stay && <p className="text-xs font-medium text-green-800 mt-1">{info.stay}</p>}
+                    {conv.last_message_preview && (
+                      <p className="text-xs text-gray-500 mt-1 truncate">{conv.last_message_preview}</p>
+                    )}
+                  </button>
+                );
+              })}
+            </section>
           ))}
 
           {conversations.length < total && (
@@ -342,8 +381,9 @@ export function InboxTab({
                 <p className="text-xs text-gray-500">
                   {selectedConv?.guest_name ? selectedConv.phone : ""}
                 </p>
+                {selectedPeople?.stay && <p className="text-xs font-medium text-green-800">{selectedPeople.stay}</p>}
               </div>
-              {selectedConv && (
+              {selectedConv && !selectedPeople?.stay && (
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${STATE_COLORS[selectedConv.guest_state] ?? "bg-gray-100 text-gray-600"}`}
                 >
@@ -352,6 +392,15 @@ export function InboxTab({
               )}
             </div>
 
+            {people && selectedConv && (
+              <PeopleBar
+                key={`people-${selectedId}`}
+                conversationId={selectedConv.id}
+                info={selectedPeople}
+                botAnswers={people.bot.on || people.bot.phones.includes(selectedConv.phone)}
+                onChange={setPeople}
+              />
+            )}
             <BookedPanel key={selectedId} conversationId={selectedId} />
 
             {/* Messages */}
