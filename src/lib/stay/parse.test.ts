@@ -81,7 +81,7 @@ describe("after the breakfast question", () => {
     ["8am, nothing", { breakfast: "08:00", diet: "" }],
     ["8 AM. What's the wifi password?", { breakfast: "08:00", wifi: true }],
     ["Can we have dinner at 7?", { person: true }],
-    ["Do you have vegan options?", { person: true }],
+    ["Do you have vegan options?", { diet: "Do you have vegan options?", person: true }],
     // Not understood: a person reads it.
     ["Can we check out at 2pm?", null],
     ["Need a taxi at 9", null],
@@ -130,6 +130,8 @@ describe("after 'Same time every morning?'", () => {
     ["No we don't have any", { diet: "" }],
     ["9am", { breakfast: "09:00" }],
     ["Yes, 9am", null],
+    ["Yes, 9am every day", { breakfast: "09:00", daily: true }],
+    ["No, 8am every day", { breakfast: "08:00", daily: true }],
     ["No, 9 on Sunday", null],
   ]);
 });
@@ -199,12 +201,12 @@ describe("only the time goes, the guest's words stay", () => {
     ["I'm allergic to nuts, kiwi, 8am", { breakfast: "08:00", diet: "I'm allergic to nuts, kiwi", person: true }],
     ["I'm allergic to nuts and the shower is broken", { diet: "I'm allergic to nuts and the shower is broken", person: true }],
     ["I had a bad reaction to nuts, 8am", { breakfast: "08:00", diet: "I had a bad reaction to nuts", person: true }],
-    ["Can you do gluten free? I'm coeliac", { diet: "I'm coeliac", person: true }],
+    ["Can you do gluten free? I'm coeliac", { diet: "Can you do gluten free? I'm coeliac", person: true }],
     // About food or the stay, but no dietary need: never recorded.
     ["The eggs weren't nice", { person: true }],
     ["The vegan breakfast was great", { person: true }],
     ["We can't have a shower", { person: true }],
-    ["Do you have vegan food", { person: true }],
+    ["Do you have vegan food", { diet: "Do you have vegan food", person: true }],
     ["Everything is perfect, thank you", null],
   ]);
 });
@@ -239,7 +241,7 @@ describe("anything else said to 'is there anything you can't eat?' is kept word 
     ]),
     ["what I can't eat is kiwi", { diet: "what I can't eat is kiwi" }],
     ["pescetarian", { diet: "pescetarian" }],
-    ["Can you make it without kiwi?", { person: true }],
+    ["Can you make it without kiwi?", { diet: "Can you make it without kiwi?", person: true }],
     ["8am thanks, and I'm lactose intolerant", { breakfast: "08:00", diet: "I'm lactose intolerant" }],
     ...["zero allergies", "we have zero restrictions", "no dietary issues", "no issues", "All good", "All good, thanks", "Anything is fine", "Nothing to worry about", "nil", "n/a", "absolutely none", "none that I can think of", "0 allergies", "We're good", "not at all", "No, everything's fine"].map(
       (text): [string, Understood] => [text, { diet: "" }],
@@ -253,7 +255,7 @@ describe("anything else said to 'is there anything you can't eat?' is kept word 
     ["Thanks for the lovely welcome", null],
     ["We are tired, going to sleep", null],
     ["as early as possible", null],
-    ["No problem", null],
+    ["8am for my boss", null],
     ["Ok, see you then", null],
   ]);
   cases("morning", kept([["9, no kiwi", "no kiwi", "09:00"]]));

@@ -42,7 +42,7 @@ const YES = words("yes yeah yep sure ok okay same every everyday daily fine perf
 // Who a restriction is for, and the loose words around it: "no milk in anything for my son".
 const WHO = words(
   "wife husband son sons daughter daughters kid kids child children baby toddler mother mum mom father dad parents friend friends partner girlfriend boyfriend sister brother " +
-    "guest guests person people one two three he she they him her his them their anything everything either too",
+    "guest guests person people one two three he she they him her his them their anything everything either too boss sir madam adult adults",
 );
 
 const NEVER = "(can't|cant|cannot|can not|don't|dont|doesn't|doesnt|do not|does not|won't|wont|shouldn't|should not|mustn't|must not)";
@@ -60,16 +60,16 @@ const REFUSES = new RegExp(
   `\\b(no|not|never|skip|skipping|without|nobody|none of us|nothing for|${NEVER})( (eat|eats|eating|have|having|want|wants|wanting|need|needs|needing|do|take|taking|like|require|really|usually|normally|any|the|our|to|for|be|thanks|thank you))* breakfasts?\\b(?! (before|until|till|so|that|too|as) )` +
     "|\\bbreakfast( is| will be)? ((not|isn't|isnt|won't be) (needed|necessary|required|for (us|me)))\\b",
 );
-const POLITE_NO = /\bno\b[\s,.!]*(thanks|thank you|thank u)\b/;
-/** Greetings and thanks; they never change what the message says. */
+const POLITE_NO = /\bno\b[\s,.!]*(thanks|thank you|thank u)\b(?!( (so|very) much)? for (asking|checking|your))/;
+/** Greetings and thanks; they never change what the message says. Left out to read it, never from what is stored. */
 const COURTESY = new RegExp(
   "\\b(have a (good|nice|great|lovely|blessed) (day|evening|night|afternoon|rest)|good ?(morning|evening|afternoon|night|day)|(hi|hello|hey) (there|team|dan|aracuya|abeiku|everyone|all)|" +
-    "how are you( doing)?( today)?|(many )?(thank you|thanks|thank u)( (so|very) much| a lot| again| in advance)?|(much )?appreciated|god bless( you)?|god willing|by god's grace|by the grace of god|insha ?allah|cheers|regards|(best|kind|warm) regards|" +
-    "see you( all)?( then| soon| tomorrow| later)?|sir|madam|madame|ma'am|maam|boss|dear)(?=$|[^\\w'])",
+    "how are you( doing)?( today)?|(many )?(thank you|thanks|thank u)( (so|very) much| a lot| again| in advance)?( for (asking|checking|reaching out|(your |the )?(concern|care|question|message|help))( (us|me|about (it|that|us)))?)?|(much )?appreciated|god bless( you)?|god willing|by god's grace|by the grace of god|insha ?allah|cheers|regards|(best|kind|warm) regards|" +
+    "see you( all)?( then| soon| tomorrow| later)?|dear (sir|madam|dan|team|all)|(?<=^\\W*)(sir|madam|madame|ma'am|maam|boss|dear)(?=\\W*$)|(?<!\\b(my|our|the|his|her|your|a|for|and|or|with|is|are|to|but|not) )(?<=\\w[\\s,]+)(sir|madam|madame|ma'am|maam|boss|dear)(?=\\W*$))(?=$|[^\\w'])",
   "gi",
 );
 
-const LIMIT_HINT = /\b(no|none|zero|not|nothing|without|avoid|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
+const LIMIT_HINT = /\b(no|none|zero|not|nothing|without|avoid\w*|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
 
 // "We have no allergies or anything", "not vegetarian": every way to say there is nothing. Matched whole, so
 // that anything more ("not allergic to anything but nuts") is not a "no".
@@ -81,19 +81,19 @@ const EATER =
 const NOT_ANY = "(don't|dont|do not|doesn't|haven't|havent|have not|not|without)( really| actually)?( have| got| follow)?( any| a)?";
 const NOBODY = "(nobody|no one|no-one|none of us|neither of us)( here)?( is| are| has| have)?( any| a)?";
 const LOOSE_END =
-  "( at all| whatsoever| really| either| or (so|anything|such)( like that| else)?| like that| (that )?(i|we) know( of)?| that (i'm|we're|i am|we are) aware( of)?| as far as (i|we) know| here|" +
+  "( at all| to (report|mention|declare)| whatsoever| really| either| or (so|anything|such)( like that| else)?| like that| (that )?(i|we) know( of)?| that (i'm|we're|i am|we are) aware( of)?| as far as (i|we) know| here|" +
   " (for|from|with|among|in|on) (any|either|both|anyone|me|us|any of us|either of us|both of us|(my|our) (side|group|family|party)))*";
 const NO_DIET = new RegExp(
   `^((no|nope|nah|none|nothing) )*((i|we|i'm|we're|am|are|have|there's|there is|there are|i've|we've|got) )*(no (${LIMITS}|vegetarians?|vegans?|(issues?|problems?) with (any )?foods?)|${NOT_ANY} ${LIMITS}|` +
-    `(not|isn't|aren't|neither)( really| actually)? ${EATER}(( or| nor| and)( not)? ${EATER})*|${NOBODY} (${LIMITS}|${EATER}))${LOOSE_END}$`,
+    `${LIMITS} (no|none|nil|nothing|n ?/ ?a)|(al+ergic|intolerant) to nothing|free (of|from) (any |all )?${LIMITS}|(not|isn't|aren't|neither)( really| actually)? ${EATER}(( or| nor| and)( not)? ${EATER})*|${NOBODY} (${LIMITS}|${EATER}))${LOOSE_END}$`,
 );
 /** Said to "is there anything you can't eat?" only. */
 const ALL_FINE = new RegExp(`^((no|it's|that's|we're|i'm|we are|i am|we|i) )*(no (issues?|problems|concerns)|all (is )?(good|fine|okay|ok)|anything( is|'s)? (fine|good|okay|ok|works|goes)|everything( is|'s) (fine|okay|ok)|not at all|nil|n ?/ ?a|(absolutely )?(none|nothing)( else)?( that)?( (i|we) can think of)?|nothing to worry about)${LOOSE_END}$`);
-const EATS_ALL = /^((no|nope|nah) )?((i|we) )?(can )?(eat |like |love |with )?(everything|anything)$/;
+const EATS_ALL = /^((no|nope|nah) )?((i|we) )?(can )?(eat |like |love |with )?(everything|anything)( and (everything|anything))?$/;
 const HEDGE = /\b(maybe|probably|perhaps|should|hope|hopefully|may|might)\b/;
 /** "no we don't have any", said to "is there anything you can't eat?" */
 const HAVE_NONE = /^(no )?((i|we) )?(don't|dont|do not) have any(thing)?$/;
-const NO_WE_DONT = /^(no )?((i|we) )?(don't|dont|do not)$|^not that (i|we|i'm|we're|i am|we are) (know|aware)( of)?$/;
+const NO_WE_DONT = /^(no )?((i|we) )?(don't|dont|do not)( have)?$|^not that (i|we|i'm|we're|i am|we are) (know|aware)( of)?$/;
 const NOTHING = /^(no|nope|nah|((no|nope) )?(none|nothing)( at all| really| special| in particular| whatsoever)?|not at all|not really|(don't|dont) think( so)?|no nothing|no thats it|no that's it)$/;
 
 const MEAL = /\b(breakfasts?|lunch|dinner|supper|menu|meals?|food|hungry|eat|drinks?)\b/;
@@ -164,6 +164,13 @@ interface Time {
 }
 
 // A number alone is a time only at the start or after one of these: "we are 4" is people.
+const EVERY = /\b((the )?same (time )?)?(every ?(single )?(day|morning)s?|each (day|morning)|daily|(all|both) (the |our )?(days|mornings)|(for |during |throughout )?(all |the |our )*(whole |entire )?stay)\b/;
+/** "Can we have 9?" */
+const BEFORE_LAST = /\b(have|want|prefer|take|choose|make it|with)\s*$/;
+/** An age or a number of people: "my son is 7", "1 has a nut allergy". */
+const AGE = /(?<!\b(breakfast|time|morning|eta|arrival|it|that|best|preference|plan)) is\s*$/;
+const COUNTED =
+  /^\s*(of|people|persons?|guests?|adults?|kids|children|years?|yrs?|months?|hours?|hrs?|min|vegans?|vegetarians?|has|have|can't|cant|cannot|doesn't|don't|needs?|eats?|are|is(?! (good|fine|ok|okay|great|perfect|best|lovely|ideal|nice)\b))\b/;
 const BEFORE_BARE = /(^|\b(at|do|so|then|but|around|about|by|say|maybe|like|probably|approximately|approx|roughly|from|between|and|to|or|is|breakfast|time|arrive|arriving|reach|eta|tomorrow|today|morning|afternoon|evening|tonight|please|yes|ok|okay)|[-~@&/])\s*$/;
 
 /** The times in a clause, and the clause without them. */
@@ -175,7 +182,7 @@ function takeTimes(clause: string, sentence: boolean): { times: Time[]; rest: st
     const bare = !m && !half;
     // "9 is good and I am vegetarian", not "2 of us are vegetarian".
     const opens = sentence && !before.trim() && !(Number(h) >= 5 && Number(h) <= 11 && /^\s*(is|works|please|pls|and|would)\b/.test(after));
-    if (bare && (!BEFORE_BARE.test(before) || opens || /^\s*(of|people|persons?|guests?|adults?|kids|children|hours?|hrs?|min)/.test(after))) return all;
+    if (bare && (!(BEFORE_BARE.test(before) || (BEFORE_LAST.test(before) && /^\s*(\W*$|please|pls|tomorrow|every|daily)/.test(after))) || opens || AGE.test(before) || COUNTED.test(after))) return all;
     if (Number(h) > 23 || Number(m ?? 0) > 59) return all;
     times.push({ hour: Number(h), minute: Number(m ?? 0), half });
     return " ";
@@ -247,30 +254,37 @@ function isLimit(clause: string, answersTime: boolean): boolean {
   const { rest } = takeTimes(clause, true);
   if (DIET_WORD.test(clause) || /\b(diet\w*|restrictions?)\b/.test(clause)) return true;
   if (NEVER_EAT.test(clause) || (CANT_HAVE.test(clause) && answersTime)) return !eatsNothingNamed(rest);
-  return hasFood(clause) && (/\b(reactions?|react|sick|ill)\b/.test(clause) || NEVER_HAVE.test(clause) || (only(rest, FILLER, FOOD, NO_FOOD, WHO, words("except nothing none")) && /\b(no|not|only|except|nothing|without|avoid)\b/.test(clause)));
+  return hasFood(clause) && (/\b(reactions?|react|sick|ill|avoid\w*)\b/.test(clause) || NEVER_HAVE.test(clause) || (only(rest, FILLER, FOOD, NO_FOOD, WHO, words("except nothing none")) && /\b(no|not|only|except|nothing|without|avoid)\b/.test(clause)));
 }
 
 // Plainly about the stay, not about food. A list of these can miss one (a person then reads a stray
 // remark); a list of foods that misses one loses somebody's allergy.
 const ELSEWHERE =
-  /https?:|\b(taxi|cab|driver|car|parking|transport|airport|room|rooms|shower|bath|bathroom|toilet|(hot|running|warm) water|towels?|keys?|door|gate|bed|beds|sheets?|pillows?|fan|ac|air ?con\w*|lights?|power|electricity|generator|noise|noisy|mosquitos?|mosquitoes|fridge|tv|laundry|iron|bill|invoice|receipt|pay|paid|payment|refund|pool|beach|tour|boat|trip|place|view|check ?-?(in|out)|checkout|leave|leaving|left|going|arriv\w*|broken|wait|excited|enjoy\w*|loved|beautiful|amazing|wonderful|comfortable|welcome|hospitality|tired|sleep|sleeping|terrace|balcony|garden|outside|upstairs|downstairs|had an? (great|good|nice|lovely) (time|stay|day|evening|night|trip))\b/;
+  /https?:|\b(taxi|cab|driver|car|parking|transport|airport|room|rooms|shower|bath|bathroom|toilet|(hot|running|warm) water|towels?|keys?|door|gate|bed|beds|sheets?|pillows?|fan|ac|air ?con\w*|lights?|power|electricity|generator|noise|noisy|mosquitos?|mosquitoes|fridge|tv|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?|laundry|iron|bill|invoice|receipt|pay|paid|payment|refund|pool|beach|tour|boat|trip|place|view|check ?-?(in|out)|checkout|leave|leaving|left|going|arriv\w*|broken|wait|excited|enjoy\w*|loved|beautiful|amazing|wonderful|comfortable|welcome|hospitality|tired|sleep|sleeping|terrace|balcony|garden|outside|upstairs|downstairs|had an? (great|good|nice|lovely) (time|stay|day|evening|night|trip))\b/;
 const SMALL = words(
   "don't dont doesn't doesnt can't cant cannot won't wont not no none nothing never yep yeah yes the there there's before after until till early earlier late later latest much very too that this " +
-    "then when now any more anymore skip need hungry problem problems worries see eating eats lunch dinner supper meal meals menu drink drinks minutes as with dan aracuya abeiku team",
+    "then when now any more anymore skip need hungry worries see eating eats lunch dinner supper meal meals menu drink drinks minutes as with dan aracuya abeiku team best preferred",
 );
 
 /** Said to "is there anything you can't eat?", and neither a time nor about something else. */
 function mayAnswerDiet(clause: string, asked: Asked): boolean {
   if (asked !== "breakfast" && !((asked === "morning" || asked === "daily") && LIMIT_HINT.test(clause))) return false;
-  if (asksUs(clause) || PRAISE.test(clause) || ELSEWHERE.test(clause)) return false;
-  if (/^(can|could|may|would|will|when|where|what|which|how|who|why)\b/.test(clause) && !LIMIT_HINT.test(clause)) return false;
-  return !only(takeTimes(clause, true).rest.replace(/\d+/g, " "), FILLER, WHO, SMALL, DAY_PART, ARRIVAL, YES);
+  if (asksUs(clause)) return false;
+  return namesFood(clause) && !(/^(can|could|may|would|will|when|where|what|which|how|who|why)\b/.test(clause) && !LIMIT_HINT.test(clause));
 }
 
+/** Words left that are neither small talk nor plainly about something else. */
+const namesFood = (clause: string) =>
+  !PRAISE.test(clause) && !ELSEWHERE.test(clause) && !only(takeTimes(clause, true).rest.replace(EVERY, " ").replace(/\d+/g, " "), FILLER, WHO, SMALL, DAY_PART, ARRIVAL, YES);
+
+/** "Is there anything without gluten?" says what they can't eat as well. */
+const asksDiet = (clause: string, asked: Asked) =>
+  !!asked && asked !== "arrival" && asksUs(clause) && (DIET_WORD.test(clause) || LIMIT_HINT.test(clause)) && namesFood(clause);
+
 const PEOPLE = /\b(me|us|my|our|all|both|everyone|everybody)\b/;
-const TIME_LEADS = /^\W*(\d|and|so|then|but|also|at|around|about|by|for|in|from|tomorrow|please|pls|thanks|ok|okay|maybe|say|probably|let's|lets|we|i|we'd|i'd|we'll|i'll|we're|i'm|can|could|&|-)(?![\w'])|^\W*\d/;
+const TIME_LEADS = /^\W*(\d|and|so|then|but|also|at|around|about|by|for|in|from|tomorrow|please|pls|thanks|thank you|ok|okay|maybe|say|probably|let's|lets|we|i|we'd|i'd|we'll|i'll|we're|i'm|can|could|&|-)(?![\w'])|^\W*\d/;
 const AFTER_TIME = new RegExp(
-  "^(\\s*\\b(am|pm|[ap]\\.\\s?m\\.?|o'?\\s?clock|hrs?|please|pls|plz|thanks|thank you|tomorrow|in the morning|for breakfast|(is |would be |will be |sounds )?(good|fine|great|ok|okay|perfect|lovely|works)|" +
+  `^(\\s*\\b(am|pm|[ap]\\.\\s?m\\.?|o'?\\s?clock|hrs?|please|pls|plz|(thanks|thank you)( (so|very) much| a lot)?|tomorrow|${EVERY.source}|in the morning|for breakfast|(is |would be |will be |sounds )?(good|fine|great|ok|okay|perfect|lovely|works)|` +
     "for (us|me)(?= (and )?(i|we|i'm|we're)\\b))(?![\\w']))*[\\s&-]*((and|but|so|also|with)\\s+)?",
   "i",
 );
@@ -280,41 +294,43 @@ function withoutTime(clause: string, count: number): string | null {
   const w = clause.split(/\s+/);
   const timeOnly = (part: string) => {
     const { times, rest } = takeTimes(part, false);
-    return times.length === count && only(rest, FILLER, ARRIVAL);
+    return times.length === count && only(rest.replace(EVERY, " "), FILLER, ARRIVAL);
   };
   for (let i = 1; i < w.length; i++) {
     const before = w.slice(0, i).join(" ");
     if (/\b(is|are|am|be|or|and|but|no|not|to|the|an?)$/i.test(before)) continue; // "cheese is | ok 8am"
-    const cut = normalize(w.slice(i).join(" ")).trim();
+    const cut = read(w.slice(i).join(" "));
     // "allergic to nuts breakfast at 8", but "we want a vegan breakfast at 8" keeps its breakfast.
     const leads = TIME_LEADS.test(cut) || (/^breakfast\b/.test(cut) && !/\b(an?|some|the|have|want|like|need|prefer)\b/i.test(before));
     if (leads && timeOnly(cut) && !PEOPLE.test(cut.split(/\d/)[0])) return before;
   }
   for (let i = 1; i < w.length; i++) {
-    if (!timeOnly(normalize(w.slice(0, i).join(" ")).trim())) continue;
+    if (!timeOnly(read(w.slice(0, i).join(" ")))) continue;
     const after = w.slice(i).join(" ").replace(AFTER_TIME, "");
-    return after && !/^(am|are|is|was|have|has)\b/i.test(after) ? after : null;
+    return after && !/^(am|are|is(?! (there|it))|was|have|has)\b/i.test(after) ? after : null;
   }
   return null;
 }
+
+/** A clause as we read it: normalized, without the courtesies. */
+const read = (own: string) => normalize(own).trim().replace(COURTESY, " ").replace(/\s+/g, " ").trim();
 
 /** The clauses as written, each with what separated it from the next. */
 function split(text: string): { own: string; clause: string; end: string }[] {
   const parts = text.split(CLAUSE_END);
   const out = [];
-  for (let i = 0; i < parts.length; i += 2) out.push({ own: parts[i].trim(), clause: normalize(parts[i]).trim(), end: parts[i + 1] ?? "" });
+  for (let i = 0; i < parts.length; i += 2) out.push({ own: parts[i].trim(), clause: read(parts[i]), end: parts[i + 1] ?? "" });
   return out.filter((c) => /[\p{L}\p{N}]/u.test(c.clause));
 }
 
 const join = (kept: { own: string; end: string }[]) =>
   kept
-    .map(({ own, end }, i) => own + (i === kept.length - 1 ? "" : /^[.;!]/.test(end) ? `${end[0]} ` : ", "))
+    .map(({ own, end }, i) => own + (i === kept.length - 1 ? "" : own.endsWith("?") ? " " : /^[.;!]/.test(end) ? `${end[0]} ` : ", "))
     .join("")
     .replace(/\s+/g, " ")
     .replace(/^[\s,.;:!&-]+|[\s,.;:!&-]+$/g, "")
     .replace(/^(and|but|also|plus|so)[\s,]+(?=\S)/i, "");
 
-const polite = (text: string) => text.replace(/[’‘`]/g, "'").replace(COURTESY, ",");
 
 export function parseStayText(text: string, asked: Asked): Understood | null {
   // Before the courtesies go: "no thanks for breakfast".
@@ -322,9 +338,9 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
   const understood = refuses ? null : parse(text, asked);
   if (understood) return understood;
   // An allergy is never just "not understood": all of it is kept, and a person reads it.
-  const clauses = split(polite(text)).filter((c) => !asksUs(c.clause));
+  const clauses = split(text).filter((c) => !asksUs(c.clause) || asksDiet(c.clause, asked));
   const answersTime = asked === "breakfast" && !refuses && clauses.some((c) => takeTimes(c.clause, true).times.length > 0);
-  if (clauses.some((c) => !saysNone(c.clause, c.clause, asked) && !REFUSES.test(c.clause) && (isLimit(c.clause, answersTime) || mayAnswerDiet(c.clause, asked)))) return { person: true, diet: join(clauses) };
+  if (clauses.some((c) => !saysNone(c.clause, c.clause, asked) && !REFUSES.test(c.clause) && (isLimit(c.clause, answersTime) || mayAnswerDiet(c.clause, asked) || asksDiet(c.clause, asked)))) return { person: true, diet: join(clauses) };
   return refuses || maybeDiet(normalize(text), asked) ? { person: true } : null;
 }
 
@@ -332,10 +348,11 @@ function parse(text: string, asked: Asked): Understood | null {
   // A long message says more than an answer.
   if (text.length > 300) return null;
   const out: Understood = {};
-  const clauses = split(polite(text));
-  const whole = normalize(polite(text));
+  const clauses = split(text);
+  const whole = normalize(text).replace(COURTESY, ",");
   const answersTime = asked === "breakfast" && clauses.some((c) => takeTimes(c.clause, true).times.length > 0);
   const kept: { own: string; end: string }[] = []; // all they say about what they eat, in their words
+  let every = false; // the time is for every morning
   let none = false; // "no allergies"
   let explicit = false; // and not just "no"
   let limited = false; // something they can't eat
@@ -355,11 +372,14 @@ function parse(text: string, asked: Asked): Understood | null {
     }
 
     const strong = DIET_WORD.test(clause) || NEVER_EAT.test(clause) || (NEVER_HAVE.test(clause) && hasFood(clause));
-    const { times, rest } = takeTimes(clause, strong);
+    const { times, rest: left } = takeTimes(clause, strong);
+    const cut = times.length ? withoutTime(said, times.length) : said;
+    // "8 every morning"; in "no nuts every day, 8am" it belongs to the nuts.
+    const daily = EVERY.test(clause) && (times.length ? cut === null || cut === said || !EVERY.test(read(cut)) : only(left.replace(EVERY, " "), FILLER) && asksBreakfast(asked));
+    const rest = daily ? left.replace(EVERY, " ") : left;
     const bare = core(rest);
 
     const own = dietWords(rest);
-    const cut = times.length ? withoutTime(said, times.length) : said;
     const keep = () => kept.push({ own: cut ?? said, end });
     const bareNo = HAVE_NONE.test(own) ? asked === "breakfast" || asked === "daily" : (NOTHING.test(bare) || NO_WE_DONT.test(own)) && asked === "breakfast";
     const noDiet = saysNone(rest, clause, asked);
@@ -370,7 +390,11 @@ function parse(text: string, asked: Asked): Understood | null {
       (strong && !TWO_NEGATIVES.test(own) && !eatsNothingNamed(own) && !PRAISE.test(clause)) ||
       (only(rest, FILLER, FOOD, NO_FOOD, WHO) && hasFood(rest) && (inDiet || /\b(no|not|without|avoid)\b/.test(rest)));
 
-    if (diet) {
+    if (asksDiet(clause, asked)) {
+      keep();
+      limited = out.person = true;
+      if (!times.length) continue;
+    } else if (diet) {
       if (question) {
         out.person = true; // "do you have vegan food?"
         continue;
@@ -385,8 +409,9 @@ function parse(text: string, asked: Asked): Understood | null {
       }
     }
 
+    every ||= daily;
     if (!times.length) {
-      if (diet) continue;
+      if (diet || daily) continue;
       if (asked === "morning" && (NOTHING.test(bare) || NO_WE_DONT.test(own))) {
         out.person = true; // "No" to "what time would you like breakfast tomorrow?"
       } else if (NOTHING.test(bare) && asked === "daily") {
@@ -395,6 +420,8 @@ function parse(text: string, asked: Asked): Understood | null {
       } else if (asked === "daily" && only(rest, FILLER, YES) && tokens(rest).some((t) => YES.has(t))) {
         if (out.daily === false) return null;
         out.daily = true;
+      } else if (/\d/.test(rest) && only(rest.replace(/\d+/g, " "), FILLER, WHO, words("year years yrs old"))) {
+        keep(); // "we are 4", "my son is 6": says who they are, stored only next to a need
       } else if (MEAL.test(clause) && REQUEST.test(clause) && !isLimit(clause, answersTime) && !(mayAnswer && LIMIT_HINT.test(clause))) {
         if (/\b(menu|what|what's|whats|which)\b/.test(clause) && !/\btime\b/.test(clause)) out.menu = true;
         else out.person = true;
@@ -422,7 +449,7 @@ function parse(text: string, asked: Asked): Understood | null {
     }
     const arrival = isArrival || (!isBreakfast && asked === "arrival");
     if (!arrival && !isBreakfast && !asksBreakfast(asked) && asked !== "daily") return null;
-    if (!diet && !only(rest, FILLER, arrival ? ARRIVAL : words("two three"))) {
+    if (!diet && !only(rest, FILLER, arrival ? ARRIVAL : words("two three best preferred"))) {
       if (!arrival && MEAL.test(clause.replace(/\bbreakfast\b/g, "")) && REQUEST.test(clause) && !isLimit(clause, answersTime)) {
         out.person = true; // "can we have dinner at 7"
         continue;
@@ -435,6 +462,7 @@ function parse(text: string, asked: Asked): Understood | null {
     }
 
     if (arrival) {
+      if (daily) return null;
       const at = times.length <= 2 && !out.arrival ? arrivalTime(times, clause, whole) : null;
       if (!at) return null;
       out.arrival = at;
@@ -454,6 +482,8 @@ function parse(text: string, asked: Asked): Understood | null {
   else if (none) out.diet = "";
   if (limited && explicit) out.person = true;
   // "Yes, 9 AM": the same time or a new one? A person reads it.
-  if (out.daily !== undefined && out.breakfast) return null;
+  if (every && out.breakfast) out.daily = true; // also "No, 9am every day"
+  else if (every) out.person = true;
+  else if (out.daily !== undefined && out.breakfast) return null;
   return Object.keys(out).length ? out : null;
 }

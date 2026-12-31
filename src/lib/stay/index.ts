@@ -114,15 +114,17 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   }
 
   let when = "";
+  // "8 every morning": no need to ask it.
+  const everyMorning = !!u.breakfast && !!u.daily;
   if (u.breakfast) {
     const day = breakfastDay(b, u, now);
     if (!day) return unusable;
     // A new time is for that morning only, until they say every morning.
-    Object.assign(patch, { breakfast_time: u.breakfast, breakfast_date: day, breakfast_daily: null });
-    when = day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : `on ${dayText(day)}`;
-    request.push(`Breakfast at ${clock(u.breakfast)} on ${dayText(day)}`);
+    Object.assign(patch, { breakfast_time: u.breakfast, breakfast_date: day, breakfast_daily: everyMorning || null, ...(everyMorning && { breakfast_daily_time: u.breakfast }) });
+    when = everyMorning && day < b.check_out ? "every morning" : day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : `on ${dayText(day)}`;
+    request.push(`Breakfast at ${clock(u.breakfast)} ${when === "every morning" ? when : `on ${dayText(day)}`}`);
   }
-  if (u.daily !== undefined) {
+  if (u.daily !== undefined && !everyMorning) {
     if (!b.breakfast_time) return unusable;
     patch.breakfast_daily = u.daily;
     patch.breakfast_daily_time = u.daily ? b.breakfast_time : null;
@@ -144,7 +146,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   const dietNote = diet ? (diet.length <= 120 ? `we've noted "${diet}"` : "we've noted what you wrote about food") : "";
   if (u.breakfast) {
     replies.push(`Breakfast is at ${clock(u.breakfast)} ${when}${dietNote && `, and ${dietNote}`}.`);
-  } else if (diet !== undefined && !u.person && asked === "breakfast" && !b.breakfast_time) {
+  } else if (diet !== undefined && asked === "breakfast" && !b.breakfast_time) {
     replies.push(`${dietNote && `W${dietNote.slice(1)}. `}What time would you like breakfast tomorrow?`);
     buttons = BREAKFAST_BUTTONS;
   } else if (diet !== undefined) {
@@ -172,7 +174,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   }
 
   // Only with another breakfast to come after this one, and only once: the empty column is the guard.
-  if (u.breakfast && patch.breakfast_date! < b.check_out && !b.breakfast_daily_asked_at) {
+  if (u.breakfast && !everyMorning && patch.breakfast_date! < b.check_out && !b.breakfast_daily_asked_at) {
     const { data } = await supabase
       .from("bookings")
       .update({ breakfast_daily_asked_at: now.toISOString() })
