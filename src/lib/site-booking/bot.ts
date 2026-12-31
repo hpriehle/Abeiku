@@ -297,7 +297,7 @@ async function onButton(t: Turn, id: string): Promise<Result> {
       return d.meant?.dates && rest.join("_") === meantId(d.meant) ? take(t, d.meant) : again(t);
     case "name":
       if (d.ask !== "name") return again(t);
-      if (rest[0] && rest.join("_") === d.meantName) return useName(t, d.meantName);
+      if (rest[0] && rest.join("_") === d.meantName) return takeName(t, d.meantName);
       if (!rest[0]) d.meantName = undefined;
       return advance(t);
     case "keep":
@@ -424,12 +424,12 @@ async function onText(t: Turn): Promise<Result> {
   // These mean the same whatever we asked.
   if (intent && ["paid", "cancel", "link"].includes(intent)) return act(t, intent);
 
-  if (d.ask === "name" && d.meantName && intent === "yes") return useName(t, d.meantName);
+  if (d.ask === "name" && d.meantName && intent === "yes") return takeName(t, d.meantName);
   if (d.ask === "name" && intent === "no") d.meantName = undefined;
   if (d.ask === "name" && !intent) {
     const name = readName(text);
     // The same once more is a yes.
-    if (name && (name === d.meantName || isSureName(text, name, t.conversation.guest_name ?? undefined))) return useName(t, name);
+    if (name && (name === d.meantName || isSureName(text, name, t.conversation.guest_name ?? undefined))) return takeName(t, name);
     if (name) {
       d.meantName = name;
       return advance(t);
@@ -467,7 +467,7 @@ async function onText(t: Turn): Promise<Result> {
   return readWithAI(t);
 }
 
-async function useName(t: Turn, name: string): Promise<Result> {
+async function takeName(t: Turn, name: string): Promise<Result> {
   Object.assign(t.d, { name, meantName: undefined } satisfies Draft);
   await funnel(t, "guest_info");
   return advance(t);
