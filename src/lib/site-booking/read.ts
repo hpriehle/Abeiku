@@ -1,0 +1,186 @@
+// Reads dates, guests and the guest's intent out of a typed message, without AI. Ghana time = UTC.
+
+import { addDays } from "@/lib/bookings/calendar-view";
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+const M = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b";
+const D = "(\\d{1,2})(?!\\d)";
+const TO = "\\s*(?:-|to|till|until|through|and)\\s*";
+const N = `(\\d{1,2}|${NUMBERS.slice(1).join("|")}|an?)`;
+
+const count = (word: string) => (/^an?$/.test(word) ? 1 : NUMBERS.includes(word) ? NUMBERS.indexOf(word) : Number(word));
+
+export interface Dates {
+  checkIn: string;
+  /** Missing when only the arrival day was given. */
+  checkOut?: string;
+}
+/** "past" and "order" (checkout not after check-in) are dates we understood but can't use. */
+export type DatesRead = Dates | "past" | "order" | null;
+
+/** YYYY-MM-DD, or null when there is no such day. */
+export function isoDate(y: number, m: number, d: number): string | null {
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : null;
+}
+
+/** The first such day on or after `from`. */
+function comingDay(m: number, d: number, from: string): string | null {
+  const year = Number(from.slice(0, 4));
+  // Up to 8 years on for 29 February.
+  for (let y = year; y <= year + 8; y++) {
+    const date = isoDate(y, m, d);
+    if (date && date >= from) return date;
+  }
+  return null;
+}
+
+/** `asked`: we just asked for dates, so "8 to 10" is two days and not something else. */
+export function readDates(input: string, today: string, asked = false): DatesRead {
+  const text = input
+    .toLowerCase()
+    .replace(/[–—]/g, "-")
+    .replace(/(\d)(?:st|nd|rd|th)\b/g, "$1")
+    .replace(/,/g, " ")
+    .replace(/\b(?:of|the)\b/g, " ")
+    .replace(/\s+/g, " ");
+
+  // A weekday next to a date only repeats it.
+  const plain = text.replace(/\b(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?\b/g, " ").replace(/\s+/g, " ");
+  const month = (word: string) => MONTHS.indexOf(word.slice(0, 3)) + 1;
+  type Found = { y?: number; m: number; d: number };
+  const found: Found[] = [];
+  const year = (y?: string) => (y ? Number(y.length === 2 ? `20${y}` : y) : undefined);
+
+  const pattern = new RegExp(
+    [
+      "(\\d{4})-(\\d{1,2})-(\\d{1,2})", // 1-3: 2027-01-08
+      "(\\d{1,2})([/.-])(\\d{1,2})\\5(\\d{4}|\\d{2})(?!\\d)", // 4-7: 08/01/2027
+      "(\\d{1,2})/(\\d{1,2})(?![\\d/])", // 8-9: 08/01
+      `${D}${TO}${D} (${M})(?: (\\d{4}))?`, // 10-13: 8 to 10 january
+      `(${M}) ${D}${TO}${D}(?! ?(?:${M}|[/\\d]))(?: (\\d{4}))?`, // 14-17: january 8 to 10
+      `${D} ?(${M})(?: (\\d{4}))?`, // 18-20: 8 january
+      `(${M}) ${D}(?: (\\d{4}))?`, // 21-23: january 8
+    ].join("|"),
+    "g"
+  );
+  for (const g of plain.matchAll(pattern)) {
+    if (g[1]) found.push({ y: Number(g[1]), m: Number(g[2]), d: Number(g[3]) });
+    else if (g[4]) found.push({ y: year(g[7]), m: Number(g[6]), d: Number(g[4]) });
+    else if (g[8]) found.push({ m: Number(g[9]), d: Number(g[8]) });
+    else if (g[10]) found.push({ y: year(g[13]), m: month(g[12]), d: Number(g[10]) }, { y: year(g[13]), m: month(g[12]), d: Number(g[11]) });
+    else if (g[14]) found.push({ y: year(g[17]), m: month(g[14]), d: Number(g[15]) }, { y: year(g[17]), m: month(g[14]), d: Number(g[16]) });
+    else if (g[18]) found.push({ y: year(g[20]), m: month(g[19]), d: Number(g[18]) });
+    else if (g[21]) found.push({ y: year(g[23]), m: month(g[21]), d: Number(g[22]) });
+  }
+
+  let checkIn: string | null = null;
+  let checkOut: string | null = null;
+  if (found.length) {
+    const [a, b] = found;
+    // "8 January to 10 January 2027": the year belongs to both, one earlier when the stay crosses New Year.
+    if (b?.y && !a.y) a.y = a.m > b.m ? b.y - 1 : b.y;
+    checkIn = a.y ? isoDate(a.y, a.m, a.d) : comingDay(a.m, a.d, today);
+    if (!checkIn) return null;
+    if (b) {
+      checkOut = b.y ? isoDate(b.y, b.m, b.d) : comingDay(b.m, b.d, checkIn);
+      if (!checkOut) return null;
+    }
+  } else {
+    const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
+    const coming = (day: number, from: string) => addDays(from, (day - weekday(from) + 7) % 7);
+    const weekend = /\b(this|next|coming|the)?\s*weekend\b/.exec(text);
+    if (weekend) {
+      const saturday = weekday(today) === 6;
+      checkIn = saturday && weekend[1] !== "next" ? today : coming(5, today);
+      if (weekend[1] === "next" && !saturday) checkIn = addDays(checkIn, 7);
+      checkOut = coming(0, checkIn);
+    } else {
+      const words = [...text.matchAll(/\b(today|tonight|tomorrow|(sun|mon|tue|wed|thu|fri|sat)(?:s|nes|rs|ur)?(?:day)?)\b/g)];
+      const day = (g: RegExpMatchArray, from: string) => (g[2] ? coming(DAYS.indexOf(g[2]), from) : g[1] === "tomorrow" ? addDays(today, 1) : today);
+      if (words[0]) checkIn = day(words[0], today);
+      if (checkIn && words[1]) checkOut = day(words[1], addDays(checkIn, 1));
+      const bare = asked && !words.length ? new RegExp(`^\\D*${D}${TO}${D}\\D*$`).exec(plain) : null;
+      if (bare) {
+        // Days only: this month, or the next one when that day has passed.
+        for (let i = 0; i < 12 && !checkIn; i++) {
+          const first = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 + i, 1));
+          const date = isoDate(first.getUTCFullYear(), first.getUTCMonth() + 1, Number(bare[1]));
+          if (date && date >= today) checkIn = date;
+        }
+        for (let i = 1; checkIn && i <= 31 && !checkOut; i++) if (Number(addDays(checkIn, i).slice(8)) === Number(bare[2])) checkOut = addDays(checkIn, i);
+      }
+    }
+  }
+  if (!checkIn) return null;
+  if (checkIn < today) return "past";
+  const nights = checkOut ? null : readNights(text);
+  if (nights) checkOut = addDays(checkIn, nights);
+  if (checkOut && checkOut <= checkIn) return "order";
+  return checkOut ? { checkIn, checkOut } : { checkIn };
+}
+
+/** "2 nights", "a week"; a bare number only when we asked. */
+export function readNights(input: string, asked = false): number | null {
+  const text = input.toLowerCase();
+  const m = new RegExp(`\\b${N} (?:more )?(night|week)`).exec(text) ?? (asked ? new RegExp(`^\\W*${N}\\W*$`).exec(text) : null);
+  const n = m ? count(m[1]) * (m[2] === "week" ? 7 : 1) : 0;
+  return n > 0 ? n : null;
+}
+
+/** "2 adults and 1 child" = 3, "just me" = 1; a bare number only when we asked. */
+export function readGuests(input: string, asked = false): number | null {
+  const text = input.toLowerCase().replace(/[’`]/g, "'");
+  const people = "(?:guests?|people|persons?|adults?|child(?:ren)?|kids?|pax|bab(?:y|ies)|infants?|of us)\\b";
+  const groups = [...text.matchAll(new RegExp(`\\b${N} ${people}`, "g"))];
+  if (groups.length) return groups.reduce((sum, g) => sum + count(g[1]), 0) || null;
+  const family = new RegExp(`\\b(?:family|group|party) of ${N}\\b|\\bwe(?:'re| are) ${N}$`).exec(text);
+  if (family) return count(family[1] ?? family[2]) || null;
+  if (/\b(?:just|only) me\b|\bmyself\b|\balone\b/.test(text)) return 1;
+  if (/\bcouple\b|\bme and my (?:wife|husband|partner|girlfriend|boyfriend|friend)\b|\bmy (?:wife|husband|partner|girlfriend|boyfriend) and (?:i|me)\b/.test(text)) return 2;
+  const bare = asked ? new RegExp(`^\\W*(?:we(?:'re| are) |about |around )?${N}\\W*$`).exec(text) : null;
+  return bare ? count(bare[1]) || null : null;
+}
+
+/** 1, 2 or 3 (3 = Entire House); a bare number only when we just showed the options. */
+export function readRooms(input: string, asked = false): number | null {
+  const text = input.toLowerCase();
+  if (/\b(?:entire|whole|full) (?:house|place|villa|property)\b|\ball (?:three|3) rooms\b/.test(text)) return 3;
+  const m = /\b(\d|one|two|three|a|single) (?:bed)?rooms?\b/.exec(text) ?? (asked ? /^\W*([123]|one|two|three)\W*$/.exec(text) : null);
+  const n = m ? (m[1] === "single" ? 1 : count(m[1])) : 0;
+  return n >= 1 && n <= 3 ? n : null;
+}
+
+/** A person's name, or null when the text looks like something else. */
+export function readName(input: string): string | null {
+  const name = input.trim().replace(/^(?:my name is|name is|name:|i am|i'm|it's|it is|under)\s+/i, "").replace(/\s+/g, " ").replace(/[.!,]+$/, "");
+  return name.length >= 2 && name.length <= 80 && /^[\p{L}\p{M}'’.\- ]+$/u.test(name) && name.split(" ").length <= 6 ? name : null;
+}
+
+export type Intent = "paid" | "cancel" | "change" | "link" | "momo" | "card" | "person" | "rooms" | "price" | "book" | "greeting" | "thanks" | "yes" | "no";
+
+/** The guest's intent when the words leave no doubt; null = let the AI read it. */
+export function readIntent(input: string): Intent | null {
+  const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
+  const question = text.includes("?") || /^(?:can|could|do|does|is|are|what|when|how|where|if|will|may)\b/.test(text);
+  const negated = /\b(?:not|never|if|once|when|before|after|later|unless|will)\b|n't\b/.test(text);
+  if (!negated && !question && /\b(?:paid|payed)\b|\bpayment (?:is |was |has been )?(?:done|made|sent|complete|completed|successful|gone through)\b|\bi(?:'ve| have)? (?:just |already )?(?:sent|transferred|made) (?:the |my )?(?:money|payment)\b/.test(text)) return "paid";
+  if (!negated && !/polic|refund|free cancel/.test(text) && /\bcancel\b/.test(text)) return "cancel";
+  if (/^(?:never ?mind|forget it|stop)\W*$/.test(text)) return "cancel";
+  if (/\b(?:speak|talk|chat) (?:to|with) (?:a |an |the |some)?(?:person|human|someone|somebody|one|manager|owner|agent|staff)|\bcall me\b|\breal person\b/.test(text)) return "person";
+  if (/\b(?:change|move|switch|different|other|new|postpone|reschedule)\b.*\b(?:dates?|days?|booking|reservation|rooms?|option|stay)\b|\breschedule\b|\bpostpone\b/.test(text)) return "change";
+  if (/\b(?:send|resend|share|need|where|lost|open|new|another)\b.*\blink\b|\blink\b.*\b(?:again|not work|doesn't work|expired|broken)/.test(text)) return "link";
+  if (!question && /\bmomo\b|\bmobile money\b|\bghana(?:ian)? card\b/.test(text)) return "momo";
+  if (!question && /\b(?:visa|mastercard|amex|credit card|debit card|other card|another card|foreign card|international card)\b/.test(text)) return "card";
+  if (/\bhow much\b|\bprices?\b|\brates?\b|\bcost\b/.test(text)) return "price";
+  if (/^(?:show me |see |view |i want to see )?(?:the |your )?(?:rooms?|photos?|pictures?)\W*$|\b(?:photos?|pictures?) of\b/.test(text)) return "rooms";
+  if (!negated && /^(?:i(?:'d| would) (?:like|love) to |i want to |i wanna |can i |could i |please |let's )?(?:book|reserve|make a (?:booking|reservation))\b|\b(?:want|like|love) to (?:book|reserve|make a (?:booking|reservation))\b/.test(text)) return "book";
+  if (/^(?:hi+|hello+|hey+|good (?:morning|afternoon|evening|day)|akwaaba|greetings|menu|start)(?: (?:there|aracuya|sir|madam|please))?\W*$/.test(text)) return "greeting";
+  if (/^(?:ok(?:ay)? )?(?:thanks?(?: you)?(?: so much| very much| a lot)?|thx|great|perfect|cool|noted|alright|all good|medaase)\W*$/.test(text)) return "thanks";
+  if (/^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|correct|right|go ahead|please do|confirm|confirmed|y|that's right|looks good|sounds good|fine)(?:,? (?:please|go ahead|thanks|thank you|that's right|correct|book it))?\W*$/.test(text)) return "yes";
+  if (/^(?:no|nope|nah|not yet|wrong|n)(?:,? (?:thanks|thank you|not yet))?\W*$/.test(text)) return "no";
+  return null;
+}

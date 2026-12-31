@@ -1,0 +1,476 @@
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import type { Hotel } from "@/lib/db";
+import type { WhatsAppMessage } from "@/lib/whatsapp/types";
+import { HOTEL_ID, meta, paidReport, pay, resetWorld, shown, site, SITE_SECRET, tables, worldFetch } from "./fake-world.test-helper";
+
+process.env.SUPABASE_URL = "http://db.test";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "k";
+const alertBookingIds = vi.fn(async (..._: unknown[]) => {});
+vi.mock("@/lib/alerts", () => ({ alertBookingIds: (...a: unknown[]) => alertBookingIds(...a) }));
+const opsAlert = vi.fn(async (..._: unknown[]) => {});
+vi.mock("@/lib/ops/alerts", () => ({ opsAlert: (...a: unknown[]) => opsAlert(...a) }));
+const ai = vi.fn<(text: string, facts: string, situation: string) => Promise<unknown>>();
+vi.mock("@/lib/ai", () => ({ interpretSiteMessage: (a: string, b: string, c: string) => ai(a, b, c), interpretMessage: vi.fn() }));
+
+const { handleMessage } = await import("@/lib/whatsapp/state-machine");
+const { hotelStorage } = await import("@/lib/hotel-context");
+const { POST: report } = await import("@/app/api/public/referral/[hotelSlug]/booking/route");
+const { POST: pickDates } = await import("@/app/api/booking/dates/route");
+const { safeReply } = await import("./bot");
+
+const { B, T } = await import("./texts");
+
+const PHONE = "233240000001";
+let seq = 0;
+const hotel = () => tables.hotels[0] as unknown as Hotel;
+const send = (m: Partial<WhatsAppMessage>) =>
+  hotelStorage.run({ hotelId: HOTEL_ID, hotel: hotel() }, () => handleMessage({ from: PHONE, id: `in.${++seq}`, timestamp: "0", type: "text", ...m } as WhatsAppMessage, PHONE, "Ama"));
+/** Sends a text; answers with what the guest saw and what the bot returned. */
+async function run(m: Partial<WhatsAppMessage>) {
+  const from = meta.sent.length;
+  const needs = await send(m);
+  return { out: meta.sent.slice(from).map(shown), needs };
+}
+const say = async (body: string) => (await run({ text: { body } })).out.join("\n");
+const ask = (body: string) => run({ text: { body } });
+/** Presses the newest button with this title. */
+function press(title: string) {
+  for (const m of [...meta.sent].reverse()) {
+    const buttons = (m.interactive as { action: { buttons?: { reply: { id: string; title: string } }[] } } | undefined)?.action.buttons;
+    const reply = buttons?.find((b) => b.reply.title === title)?.reply;
+    if (reply) return run({ type: "interactive", interactive: { type: "button_reply", button_reply: reply } });
+  }
+  throw new Error(`no button ${title}`);
+}
+const tap = async (title: string) => (await press(title)).out.join("\n");
+const calls = (path: string) => site.calls.filter((c) => c.path === path);
+const draft = () => (tables.conversations[0].context as { site: Record<string, unknown> }).site;
+const postReport = (body: unknown) =>
+  report(new NextRequest("https://abeiku.test/x", { method: "POST", body: JSON.stringify(body), headers: { authorization: "Bearer referral" } }), { params: Promise.resolve({ hotelSlug: "aracuya" }) });
+const booked = () => meta.sent.map(shown).filter((s) => s.startsWith("{stay_booked"));
+
+/** Up to the open question "how would you like to pay". */
+async function toPayment(dates = "8 to 10 January") {
+  await say(`I'd like to book ${dates}`);
+  await say("2");
+  await tap("Entire House");
+  await say("Ama Mensah");
+  return tap("Yes");
+}
+async function toHold() {
+  await toPayment();
+  await tap("MoMo or Ghana card");
+  return site.bookings.at(-1)!;
+}
+
+beforeEach(() => {
+  resetWorld();
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-02T12:00:00Z"));
+  vi.stubGlobal("fetch", worldFetch);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  Object.assign(process.env, {
+    ARACUYA_BOT_URL: "https://site.test", BOT_API_SECRET: SITE_SECRET, ABEIKU_REFERRAL_SECRET: "referral", LIFECYCLE_CRON_ENABLED: "true", NEXT_PUBLIC_APP_URL: "https://abeiku.test",
+  });
+  delete process.env.ANTHROPIC_API_KEY;
+});
+afterEach(() => {
+  // Whatever the test did: no processor names, no reply instructions, no error text, one emoji at most.
+  for (const text of meta.sent.map(shown)) {
+    expect(text).not.toMatch(/stripe|paystack|just reply|reply here|tell me here|text for the log|pay later|fee\b|undefined|null|NaN/i);
+    expect([...text.matchAll(/\p{Extended_Pictographic}/gu)].length).toBeLessThanOrEqual(1);
+    if (!text.startsWith("{")) expect(text.length).toBeLessThan(1000);
+  }
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("booking in the chat", { timeout: 20_000 }, () => {
+  it("start to finish: held after the yes and the payment choice, booked only when the money lands", async () => {
+    expect(await say("Hi")).toBe("Hello Ama, this is Aracuya. Would you like to book a stay? [Book a stay|See the rooms|Talk to a person]");
+    expect(await tap("Book a stay")).toBe(`What dates would you like to stay? <https://abeiku.test/booking/dates?hotel=aracuya&phone=${PHONE}&guests=1>`);
+    expect(await say("8 to 10 January")).toBe("How many guests will stay?");
+    expect(await say("3")).toBe(
+      "Fri 8 to Sun 10 January is free:\n2 Rooms: GH₵1,350 a night, GH₵2,700 in total\nEntire House: GH₵2,000 a night, GH₵4,000 in total\n\nWhich would you like? [2 Rooms|Entire House]"
+    );
+    expect(await tap("Entire House")).toBe("What name should the booking be under?");
+    expect(await say("Ama Mensah")).toBe("Entire House, Fri 8 to Sun 10 January, 3 guests, for Ama Mensah. The total is GH₵4,000. Shall we go ahead? [Yes|Change something|Cancel]");
+    expect(calls("hold")).toHaveLength(0);
+    expect(await tap("Yes")).toBe("How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. [MoMo or Ghana card|Other card]");
+    expect(calls("hold")).toHaveLength(0);
+
+    const link = await tap("MoMo or Ghana card");
+    const [b] = site.bookings;
+    expect(link).toBe(`Entire House, Fri 8 to Sun 10 January is held for you for 30 minutes. The amount to pay is GH₵4,000. We'll write to you here once the payment arrives. <${b.payUrl}>`);
+    expect(calls("hold")[0].body).toMatchObject({ rooms: 3, checkIn: "2027-01-08", checkOut: "2027-01-10", name: "Ama Mensah", phone: PHONE, guests: 3, method: "momo" });
+    expect(meta.sent.map(shown).join()).not.toMatch(/booked|confirmed/i);
+    expect(tables.bookings ?? []).toEqual([]);
+
+    pay(b.bookingId);
+    expect((await postReport(paidReport(b))).status).toBe(200);
+    expect(await (await postReport(paidReport(b))).json()).toMatchObject({ duplicate: true });
+    expect(booked()).toEqual(["{stay_booked: Ama / Entire House / Fri 8 to Sun 10 January}"]);
+    expect(tables.bookings).toMatchObject([{ external_ref: b.bookingId, payment_status: "paid", total_price: 4000 }]);
+    expect(tables.referral_booking_events).toMatchObject([{ payload: { source: "whatsapp_bot" } }]);
+    expect(alertBookingIds).toHaveBeenCalledTimes(1);
+    expect(await say("Hello")).toBe("Hello Ama, you're booked: Entire House, Fri 8 to Sun 10 January. How can we help?");
+  });
+
+  it("another card: dollars from the hold reply", async () => {
+    await toPayment();
+    expect(await tap("Other card")).toContain("The amount to pay is US$258.06.");
+  });
+
+  it("everything in one message skips the questions", async () => {
+    expect(await say("Can I book the entire house for 4 people from 8th to 10th January?")).toBe("What name should the booking be under?");
+    expect(await say("my name is Kofi Asante")).toMatch(/^Entire House, Fri 8 to Sun 10 January, 4 guests, for Kofi Asante\./);
+    expect(await say("yes please")).toContain("How would you like to pay?");
+    expect(await say("card")).toContain("How would you like to pay?");
+    expect(await say("momo")).toContain("held for you");
+  });
+
+  it("arrival day only: asks for the nights", async () => {
+    await say("book");
+    expect(await say("January 8")).toBe("Arriving Fri 8 January. How many nights would you like to stay?");
+    await say("two");
+    expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
+  });
+
+  it("sold out: says so and offers free dates nearby", async () => {
+    site.taken = ["2027-01-08"];
+    expect(await say("8 to 10 January")).toBe("Sorry, Fri 8 to Sun 10 January is already taken. These dates are free. Would one of them suit you? [9 Jan to 11 Jan|10 Jan to 12 Jan|Other dates]");
+    expect(await tap("9 Jan to 11 Jan")).toBe("How many guests will stay?");
+    expect(draft()).toMatchObject({ checkIn: "2027-01-09", checkOut: "2027-01-11" });
+  });
+
+  it("dates that can't be used", async () => {
+    await say("book");
+    expect(await say("8 January 2026 to 9 January 2026")).toMatch(/^That day has already passed\./);
+    expect(await say("10 January to 10 January")).toMatch(/^(Checkout has to be after|We can take bookings of up to 30)/);
+    expect(await say("8 January to 20 March")).toMatch(/^We can take bookings of up to 30 nights/);
+  });
+
+  it("a big group goes to a person", async () => {
+    await say("8 to 10 January");
+    const { out, needs } = await ask("9 people");
+    expect(out[0]).toContain("sleeps up to 6");
+    expect(needs).toEqual({ kind: "needs_person", reason: "A group of 9, Fri 8 to Sun 10 January" });
+  });
+
+  it("an old Yes for other dates agrees to nothing", async () => {
+    await say("8 to 10 January");
+    await say("2");
+    await tap("1 Room");
+    await say("Ama Mensah");
+    const old = meta.sent.at(-1);
+    await say("change to 15 to 17 January");
+    meta.sent.push(old!);
+    expect(await tap("Yes")).toMatch(/^1 Room, Fri 15 to Sun 17 January/);
+    expect(calls("hold")).toHaveLength(0);
+  });
+
+  it("the same webhook twice is answered once", async () => {
+    await run({ id: "in.same", text: { body: "Hi" } });
+    expect((await run({ id: "in.same", text: { body: "Hi" } })).out).toEqual([]);
+  });
+
+  it("without the site settings, and for another hotel, today's flow runs", async () => {
+    delete process.env.BOT_API_SECRET;
+    expect(await say("Hi")).toContain("boutique hotel");
+    process.env.BOT_API_SECRET = SITE_SECRET;
+    tables.hotels[0].slug = "other";
+    expect(await say("Hi")).toContain("boutique hotel");
+  });
+});
+
+describe("the date page", () => {
+  const page = async (checkIn: string, checkOut: string) => {
+    const res = await pickDates(new NextRequest("https://abeiku.test/api/booking/dates", { method: "POST", body: JSON.stringify({ hotel: "aracuya", phone: PHONE, checkIn, checkOut, guests: 1 }) }));
+    return { status: res.status, body: await res.json() };
+  };
+  it("carries on in the chat", async () => {
+    await say("book");
+    expect(await page("2027-01-08", "2027-01-10")).toMatchObject({ status: 200, body: { title: "Dates received" } });
+    expect(shown(meta.sent.at(-1)!)).toBe("How many guests will stay?");
+  });
+  it("taken, site down, or a chat that isn't choosing: said on the page, nothing sent", async () => {
+    expect((await page("2027-01-08", "2027-01-10")).status).toBe(409);
+    await say("book");
+    const before = meta.sent.length;
+    site.taken = ["2027-01-09"];
+    expect((await page("2027-01-08", "2027-01-10")).body.error).toBe("Those dates are taken. Please choose other dates.");
+    site.down = true;
+    expect((await page("2027-01-08", "2027-01-10")).body.error).toMatch(/^We couldn't check those dates/);
+    expect(meta.sent).toHaveLength(before);
+  });
+});
+
+describe('"I paid"', () => {
+  it("not yet: waiting", async () => {
+    await toHold();
+    expect(await ask("I have paid")).toEqual({ out: ["We're waiting for the payment. It can take a few minutes, and we'll write to you as soon as it arrives."], needs: undefined });
+  });
+  it("confirmed before the report: says so, records it once, the later report changes nothing", async () => {
+    const b = await toHold();
+    pay(b.bookingId);
+    expect(await say("I paid")).toBe("{stay_booked: Ama / Entire House / Fri 8 to Sun 10 January}\nYour payment has arrived and you're booked: Entire House, Fri 8 to Sun 10 January.");
+    await postReport(paidReport(b));
+    await say("I paid");
+    expect(booked()).toHaveLength(1);
+    expect(tables.bookings).toHaveLength(1);
+    expect(alertBookingIds).toHaveBeenCalledTimes(1);
+  });
+  it("confirmed but not saved here: the guest is told, a person looks", async () => {
+    const b = await toHold();
+    pay(b.bookingId);
+    tables.hotels[0].slug = "aracuya";
+    const real = worldFetch;
+    vi.stubGlobal("fetch", (i: string | URL | Request, init?: RequestInit) => (String(i instanceof Request ? i.url : i).includes("referral_booking_events") ? Promise.resolve(Response.json({ message: "down" }, { status: 500 })) : real(i, init)));
+    const { out, needs } = await ask("I paid");
+    expect(out.at(-1)).toContain("you're booked");
+    expect(needs).toMatchObject({ kind: "needs_person", bookingId: b.bookingId });
+    expect(opsAlert).toHaveBeenCalled();
+  });
+  it("expired: dates are free, start again makes a new hold with a new key", async () => {
+    const b = await toHold();
+    vi.setSystemTime(new Date("2027-01-02T12:40:00Z"));
+    expect(await say("I paid")).toBe("That payment link has ended and the dates are free again. Would you like to start again? [Same dates|Other dates|Cancel]");
+    expect(await tap("Same dates")).toMatch(/^Entire House, Fri 8 to Sun 10 January, 2 guests, for Ama Mensah\./);
+    await tap("Yes");
+    expect(await tap("MoMo or Ghana card")).toContain("30 minutes");
+    expect(site.bookings.map((x) => x.status)).toEqual(["expired", "hold"]);
+    expect(site.bookings[1].key).not.toBe(b.key);
+  });
+  it("paid after the hold ended: a person checks, never booked", async () => {
+    const b = await toHold();
+    await say("cancel");
+    pay(b.bookingId);
+    const { out, needs } = await ask("I have paid");
+    expect(out).toEqual(["Thank you. A person from our team is checking your payment and will write to you here."]);
+    expect(needs).toMatchObject({ kind: "needs_person", bookingId: b.bookingId });
+    expect(booked()).toEqual([]);
+  });
+  it("nothing known: a person checks", async () => {
+    expect((await ask("I paid")).needs).toMatchObject({ kind: "needs_person" });
+  });
+});
+
+describe("changing and cancelling", () => {
+  it("cancel: releases the hold and warns about the old link", async () => {
+    const b = await toHold();
+    expect(await say("please cancel")).toBe("The dates are released and nothing is booked. Please don't use the old payment link.");
+    expect(b.status).toBe("released");
+  });
+  it("new dates: cancels, then the new summary; still one open hold", async () => {
+    await toHold();
+    const text = await say("Can we come 15 to 17 January instead?");
+    expect(calls("cancel")).toHaveLength(1);
+    expect(text).toMatch(/^Please don't use the old payment link, we'll make a new one\. Entire House, Fri 15 to Sun 17 January/);
+    await tap("Yes");
+    await tap("Other card");
+    expect(site.bookings.map((b) => b.status)).toEqual(["released", "hold"]);
+  });
+  it("another way to pay: the new link replaces the old one", async () => {
+    await toHold();
+    expect(await say("visa card")).toContain("US$258.06");
+    expect(site.bookings.map((b) => b.status)).toEqual(["released", "hold"]);
+  });
+  it("came back from the pay page unpaid: the old link is not sent again", async () => {
+    const b = await toHold();
+    expect(await say("send me the link again")).toContain(b.payUrl);
+    b.status = "released";
+    expect(await say("send me the link again")).toMatch(/^That payment link has ended/);
+  });
+  it("paid in the meantime: nothing is cancelled, a person takes over", async () => {
+    const b = await toHold();
+    pay(b.bookingId);
+    const { out, needs } = await ask("cancel");
+    expect(out.at(-1)).toBe("A person from our team will help you with that here. Your booking stays as it is until then.");
+    expect(needs).toMatchObject({ kind: "needs_person", bookingId: b.bookingId });
+    expect(tables.bookings).toHaveLength(1);
+  });
+  it.each(["Please cancel my booking", "I want to change my dates", "can we come 9 to 11 January"])("a paid guest: %s → a person, no promise", async (text) => {
+    const b = await toHold();
+    pay(b.bookingId);
+    await postReport(paidReport(b));
+    const { out, needs } = await ask(text);
+    expect(out).toEqual(["A person from our team will help you with that here. Your booking stays as it is until then."]);
+    expect(needs).toMatchObject({ kind: "needs_person", bookingId: b.bookingId });
+    expect(calls("cancel")).toHaveLength(0);
+    expect(tables.bookings[0]).toMatchObject({ booking_status: "confirmed", check_in: "2027-01-08" });
+  });
+});
+
+it("a paid guest can book another stay", async () => {
+  const b = await toHold();
+  pay(b.bookingId);
+  await postReport(paidReport(b));
+  expect(await say("I want to book 15 to 17 January")).toBe("How many guests will stay?");
+});
+
+describe("the site's error codes", { timeout: 20_000 }, () => {
+  const keys = () => calls("hold").map((c) => c.body!.idempotency_key);
+  it("timeout: the same key again, one hold", async () => {
+    await toPayment();
+    site.next = ["timeout"];
+    expect(await tap("MoMo or Ghana card")).toContain("held for you");
+    expect(new Set(keys()).size).toBe(1);
+    expect(site.bookings).toHaveLength(1);
+  });
+  it("no answer twice: a person follows up; the guest's next try uses the same key", async () => {
+    await toPayment();
+    site.next = ["timeout", "upstream"];
+    const { out, needs } = await press("MoMo or Ghana card");
+    expect(out).toEqual(["We couldn't get your payment link ready. A person from our team will write to you here."]);
+    expect(needs).toMatchObject({ kind: "needs_person" });
+    expect(await tap("MoMo or Ghana card")).toContain("held for you");
+    expect(new Set(keys()).size).toBe(1);
+  });
+  it("key used: a new key", async () => {
+    await toPayment();
+    site.next = ["key_used"];
+    expect(await tap("MoMo or Ghana card")).toContain("held for you");
+    expect(new Set(keys()).size).toBe(2);
+  });
+  it.each([
+    ["rate_limited", "That was a lot of tries in a short time. Please wait about 10 minutes, then choose how to pay again.", false],
+    ["replaced", "We're using your newest choice.", false],
+    ["invalid", "We couldn't get your payment link ready. A person from our team will write to you here.", true],
+    ["unauthorized", "We couldn't get your payment link ready. A person from our team will write to you here.", true],
+    ["not_configured", "We couldn't get your payment link ready. A person from our team will write to you here.", true],
+  ])("%s", async (code, text, needsPerson) => {
+    await toPayment();
+    site.next = [code];
+    const { out, needs } = await press("MoMo or Ghana card");
+    expect(out).toEqual([text]);
+    expect(!!needs).toBe(needsPerson);
+  });
+  it("taken in the last second: says so and offers others", async () => {
+    await toPayment();
+    site.taken = ["2027-01-08", "2027-01-09"];
+    expect(await tap("MoMo or Ghana card")).toMatch(/^Sorry, Fri 8 to Sun 10 January has just been taken\. These dates are free/);
+  });
+  it("site down: a person follows up, for prices, links and cancelling", async () => {
+    site.down = true;
+    expect(await ask("8 to 10 January")).toMatchObject({ out: ["We can't check that at the moment. A person from our team will write to you here."], needs: { kind: "needs_person" } });
+    site.down = false;
+    await say("8 to 10 January");
+    await say("2");
+    await tap("1 Room");
+    await say("Ama Mensah");
+    await tap("Yes");
+    await tap("Other card");
+    site.down = true;
+    for (const text of ["I paid", "cancel", "send the link"]) expect((await ask(text)).needs).toMatchObject({ kind: "needs_person", bookingId: site.bookings[0].bookingId });
+  });
+});
+
+describe("someone who filled in the site's form", () => {
+  const form = (over: string[] = []) => {
+    tables.conversations = [{ id: "c1", hotel_id: HOTEL_ID, phone: PHONE, guest_name: "Ama", guest_state: "lead", step: "idle", context: {} }];
+    const params = ["Ama", "the Entire House", "8 to 10 January", "GH₵4,000", "https://aracuya.com/reserve/x"];
+    over.forEach((v, i) => (params[i] = v));
+    tables.chat_messages = [{ id: "m1", hotel_id: HOTEL_ID, conversation_id: "c1", message_type: "template", created_at: "2027-01-02T11:00:00Z", raw_payload: { template: { name: "booking_request_received", bodyParams: params }, booking_ref: "ARC-SITE0001" } }];
+  };
+  it("is known: no greeting from zero, only the guests are missing", async () => {
+    form();
+    expect(await say("Hello")).toBe("Hello Ama, we have your request for the Entire House, Fri 8 to Sun 10 January. How many guests will stay?");
+    expect(await say("2 adults and 1 child")).toMatch(/^Entire House, Fri 8 to Sun 10 January, 3 guests, for Ama\. The total is GH₵4,000/);
+  });
+  it("sold out by now: says so", async () => {
+    form(["there"]);
+    site.taken = ["2027-01-08", "2027-01-09"];
+    expect(await say("yes")).toMatch(/^Hello, we have your request for the Entire House, Fri 8 to Sun 10 January\. Sorry, .* is already taken/);
+  });
+  it("says they paid on the site: a person checks, with the site's booking ref", async () => {
+    form();
+    expect((await ask("I paid")).needs).toMatchObject({ bookingId: "ARC-SITE0001" });
+  });
+  it("the site's ready-made text", async () => {
+    const text = "Hello Aracuya, I'd like to book.\nRoom: 2 Rooms\nCheck-in: Fri, Jan 8, 2027\nCheck-out: Sun, Jan 10, 2027\nGuests: 4\nName: Kofi Asante";
+    expect(await say(text)).toMatch(/2 Rooms, Fri 8 to Sun 10 January, 4 guests, for Kofi Asante\. The total is GH₵2,700/);
+  });
+});
+
+it("a site booking (source null) gets the booked message once too", async () => {
+  const b = { ...(await toHold()), bookingId: "ARC-SITE0002", phone: "233240000009" };
+  await postReport(paidReport(b, null));
+  await postReport(paidReport(b, null));
+  expect(meta.sent.filter((m) => m.to === "233240000009").map(shown)).toEqual(["{stay_booked: Ama / Entire House / Fri 8 to Sun 10 January}"]);
+});
+
+describe("questions and free text", () => {
+  beforeEach(() => {
+    process.env.ANTHROPIC_API_KEY = "k";
+  });
+  const answers = (intent: string, reply = "", extracted = {}) => ai.mockResolvedValueOnce({ intent, reply, extracted });
+
+  it("rooms: picture and text, without a price", async () => {
+    const { out } = await ask("show me the rooms");
+    expect(out[0]).toBe("(image)");
+    expect(out[1]).toMatch(/A quiet house[\s\S]*Entire House up to 6\. \[Book a stay\|Talk to a person\]$/);
+    expect(out[1]).not.toMatch(/111|GH/);
+  });
+  it("answers from the facts, in the middle of a booking, and goes on", async () => {
+    await say("8 to 10 January");
+    answers("answer", "Yes, there is a rain shower.");
+    expect(await say("Is there a shower?")).toBe("Yes, there is a rain shower.");
+    expect(ai.mock.calls[0][1]).not.toMatch(/GHS|GH₵|111/);
+    expect(await say("2")).toContain("Which would you like?");
+  });
+  it.each([
+    ["answer", "The room is 900 cedis a night."],
+    ["answer", "Breakfast is included."],
+    ["answer", "The wifi password is on the fridge."],
+    ["answer", "Those dates are available."],
+    ["unknown", "I'm not sure."],
+  ])("%s, %s → a person", async (intent, reply) => {
+    answers(intent, reply);
+    expect(await ask("a question")).toEqual({ out: ["A person from our team will answer you here."], needs: { kind: "needs_person", reason: 'Asks: "a question"' } });
+  });
+  it("the AI fails: a person", async () => {
+    ai.mockRejectedValueOnce(new Error("overloaded"));
+    expect((await ask("hmm")).needs).toMatchObject({ kind: "needs_person" });
+  });
+  it("dates only the AI could read go through the site like typed ones", async () => {
+    answers("book", "", { check_in: "2027-01-08", check_out: "2027-01-10", guests: 2 });
+    expect(await say("la semaine prochaine, du vendredi au dimanche, à deux")).toContain("Which would you like?");
+    answers("price", "", { check_in: "2020-01-01" });
+    tables.conversations[0].context = {};
+    expect(await say("combien?")).toContain("What dates would you like to stay?");
+  });
+  it("price without dates: asks for the dates", async () => {
+    expect(await say("How much is it?")).toMatch(/^What dates would you like to stay\? We'll show you the price/);
+  });
+  it("a photo or voice note goes to a person, a reaction is left alone", async () => {
+    expect((await run({ type: "audio" })).needs).toMatchObject({ reason: "Sent: audio" });
+    expect(await run({ type: "reaction" as "text" })).toEqual({ out: [], needs: undefined });
+  });
+  it("an answer that can't be sent still reaches a person", async () => {
+    await say("Hi");
+    meta.fail = true;
+    expect((await ask("talk to a person")).needs).toMatchObject({ kind: "needs_person" });
+  });
+  it("safeReply: numbers and links only from the facts", () => {
+    expect(safeReply("Check-in is from 3 PM. 😀", "from 3 PM")).toBe("Check-in is from 3 PM.");
+    expect(safeReply("It costs 700.", "from 3 PM")).toBeNull();
+    expect(safeReply("See https://evil.example", "from 3 PM")).toBeNull();
+  });
+});
+
+it("docs/bot-pay.md lists every text and button", () => {
+  const doc = readFileSync("docs/bot-pay.md", "utf8");
+  for (const [key, text] of Object.entries(T)) {
+    // Of a text with blanks, the longest fixed part.
+    const fixed = typeof text === "string" ? text : String(text).match(/`([\s\S]*)`/)![1].split(/\$\{(?:[^{}]|\{[^}]*\})*\}|\n/).sort((a, b) => b.length - a.length)[0].trim();
+    expect(doc, key).toContain(fixed);
+  }
+  for (const title of Object.values(B)) {
+    expect(doc).toContain(`[${title}]`);
+    expect(title.length).toBeLessThanOrEqual(20);
+  }
+});

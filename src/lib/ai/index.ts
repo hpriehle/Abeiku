@@ -117,12 +117,23 @@ export async function interpretMessage(
     hotel.check_out_time,
   );
 
-  const message = await anthropic.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 512,
-    system: systemPrompt,
-    messages: [{ role: "user", content: text }],
-  });
+  return ask<Intent>(systemPrompt, text);
+}
+
+async function ask<I extends string>(
+  system: string,
+  text: string,
+  options?: Anthropic.RequestOptions
+): Promise<{ intent: I | "unknown"; reply: string; extracted: AIResponse["extracted"] }> {
+  const message = await anthropic.messages.create(
+    {
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 512,
+      system,
+      messages: [{ role: "user", content: text }],
+    },
+    options
+  );
 
   const content =
     message.content[0].type === "text" ? message.content[0].text : "";
@@ -132,7 +143,7 @@ export async function interpretMessage(
   const jsonIndex = content.indexOf(jsonMarker);
 
   let reply: string;
-  let intent: Intent = "unknown";
+  let intent: I | "unknown" = "unknown";
   let extracted: AIResponse["extracted"] = {};
 
   if (jsonIndex !== -1) {
@@ -151,4 +162,44 @@ export async function interpretMessage(
   }
 
   return { intent, reply, extracted };
+}
+
+// --- Hotels that book through their own site (src/lib/site-booking) ---
+
+export type SiteIntent = "book" | "rooms" | "price" | "paid" | "change" | "cancel" | "link" | "person" | "greeting" | "answer";
+
+export interface SiteAIResponse {
+  intent: SiteIntent | "unknown";
+  reply: string;
+  extracted: { check_in?: string; check_out?: string; guests?: number; rooms?: number };
+}
+
+/** Reads a message the bot could not. `facts` is all the AI may answer from; prices and free dates are never in it. */
+export async function interpretSiteMessage(text: string, facts: string, situation: string): Promise<SiteAIResponse> {
+  const system = `You read WhatsApp messages from guests of a small hotel and answer simple questions about the place.
+
+FACTS (the only things you know):
+${facts}
+
+THE CHAT SO FAR: ${situation}
+Today is ${new Date().toISOString().slice(0, 10)}.
+
+Write a short reply (at most 3 sentences, plain words, no emoji, no formatting) in the guest's language, then a new line starting with |||JSON||| and an object with:
+- "intent": one of
+  book (wants to stay, or asks if dates are free), price (asks what it costs), rooms (wants to see the rooms or photos),
+  paid (says they have paid), change (wants to change a booking), cancel (wants to cancel), link (needs the payment link),
+  person (wants a person, has a complaint or a problem), greeting,
+  answer (a question the FACTS fully answer: your reply is sent to the guest),
+  unknown (anything else)
+- "extracted": only what the guest said themselves: "check_in" and "check_out" (YYYY-MM-DD), "guests" (number), "rooms" (1, 2, or 3 for the entire house)
+
+Rules:
+- If the FACTS don't answer the question, the intent is unknown. Never guess.
+- Never state or estimate a price, a discount, a free or taken date, a refund, a wifi password or a meal. Never say something is booked, held or paid.
+- Never name a payment company. Never tell the guest how to answer ("just reply", "tell me here").
+
+Example:
+Check-in is from 3 PM.
+|||JSON|||{"intent":"answer","extracted":{}}`;
+  return (await ask<SiteIntent>(system, text, { timeout: 12_000, maxRetries: 0 })) as SiteAIResponse;
 }

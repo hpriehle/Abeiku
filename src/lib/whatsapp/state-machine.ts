@@ -35,6 +35,8 @@ import {
   setTrackingContext,
   clearTrackingContext,
 } from "./tracked-client";
+import { siteBookingOn } from "@/lib/site-booking/api";
+import { handleSiteBooking, type NeedsPerson } from "@/lib/site-booking/bot";
 import { isSimulatorMode } from "./simulator-context";
 import { logMessage, logEvent } from "./chat-logger";
 import {
@@ -93,7 +95,15 @@ function getGreetingText(state: GuestState, guestName?: string | null): string {
 
 // --- Main message handler ---
 
-export async function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string) {
+export type { NeedsPerson } from "@/lib/site-booking/bot";
+
+/**
+ * Answers one guest message. A hotel on its own site's booking calls (src/lib/site-booking) gets NeedsPerson
+ * back when only a person can take it further. The second signature is for callers that ignore that.
+ */
+export function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<NeedsPerson | void>;
+export function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<void>;
+export async function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<NeedsPerson | void> {
   const hotelId = getHotelId();
 
   // Determine guest state from bookings
@@ -147,6 +157,8 @@ export async function handleMessage(message: WhatsAppMessage, senderPhone: strin
   });
 
   try {
+    if (siteBookingOn(getHotel())) return await handleSiteBooking(getHotel(), senderPhone, message, conversation);
+
     // Extract the action (button reply ID or text)
     const action = getAction(message);
 
