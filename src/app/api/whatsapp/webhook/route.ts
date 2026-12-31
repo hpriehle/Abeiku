@@ -9,7 +9,7 @@ import {
   upsertConversation,
 } from "@/lib/db";
 import { hotelStorage } from "@/lib/hotel-context";
-import { messageStored, recordMessage } from "@/lib/whatsapp/chat-logger";
+import { markPreviewFailed, messageStored, recordMessage } from "@/lib/whatsapp/chat-logger";
 import { queueMessage, queueStatus, STORED_COLUMNS } from "@/lib/whatsapp/hub-sync";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
 import { lastMessageAt, sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
@@ -90,9 +90,16 @@ async function recordStatus(s: StatusUpdate, hotel: { id: string; slug: string }
     .eq("id", row.id);
   if (error && error.code !== "PGRST204") console.error("[webhook] status update error:", error.message);
   // The message first: a script may have stored it without queueing it, and the hub ignores repeats.
-  await queueMessage(hotel.id, row.conversation_id, row);
+  // Without its old status: the new one is queued next.
+  await queueMessage(hotel.id, row.conversation_id, { ...row, wa_status: null });
   await queueStatus(hotel, s.id, s.status, errText);
-  if (s.status === "failed") console.warn(`[webhook] message ${s.id} to ${s.recipient_id} failed:`, err);
+  if (s.status === "failed") {
+    console.warn(`[webhook] message ${s.id} to ${s.recipient_id} failed:`, err);
+    await markPreviewFailed(row.conversation_id, row.body);
+    // Set by the booking form's automatic message (public/referral/[hotelSlug]/form-message).
+    const ref = row.raw_payload?.booking_ref;
+    if (ref) await opsAlert(`whatsapp-form-message:${ref}`, `Booking form WhatsApp for ${hotel.slug}, booking ${ref}: failed after sending (${err?.code ?? "no code"})`);
+  }
 }
 
 /**

@@ -14,7 +14,7 @@ export function startsNewChat(lastMessageAt: string | null | undefined, now = Da
   return !(now - Date.parse(lastMessageAt ?? "") < QUIET_MS);
 }
 
-/** Time of the chat's last message in either direction, reactions left out (they neither alert nor count). Null = none yet. Throws on a database error. */
+/** Time of the chat's last message in either direction, reactions and automatic messages left out (they neither alert nor count). Null = none yet. Throws on a database error. */
 export async function lastMessageAt(hotelId: string, conversationId: string): Promise<string | null> {
   const { data, error } = await supabase
     .from("chat_messages")
@@ -22,6 +22,7 @@ export async function lastMessageAt(hotelId: string, conversationId: string): Pr
     .eq("hotel_id", hotelId)
     .eq("conversation_id", conversationId)
     .neq("message_type", "reaction")
+    .neq("sender_type", "bot")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();

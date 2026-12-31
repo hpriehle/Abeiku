@@ -47,12 +47,12 @@ describe("startsNewChat", () => {
 });
 
 describe("lastMessageAt", () => {
-  it("the chat's newest message that is not a reaction; null when there is none; throws on a database error", async () => {
+  it("the chat's newest message that is not a reaction or automatic; null when there is none; throws on a database error", async () => {
     db.calls.length = 0;
     db.answer = { data: { created_at: "2026-12-25T10:00:00Z" }, error: null };
     expect(await lastMessageAt("h1", "c1")).toBe("2026-12-25T10:00:00Z");
     expect(db.calls).toEqual(
-      expect.arrayContaining([["from", "chat_messages"], ["eq", "hotel_id", "h1"], ["eq", "conversation_id", "c1"], ["neq", "message_type", "reaction"], ["order", "created_at", { ascending: false }]]),
+      expect.arrayContaining([["from", "chat_messages"], ["eq", "hotel_id", "h1"], ["eq", "conversation_id", "c1"], ["neq", "message_type", "reaction"], ["neq", "sender_type", "bot"], ["order", "created_at", { ascending: false }]]),
     );
     db.answer = { data: null, error: null };
     expect(await lastMessageAt("h1", "c1")).toBeNull();
