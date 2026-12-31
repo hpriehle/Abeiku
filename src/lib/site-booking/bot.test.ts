@@ -562,6 +562,8 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     const questions = [
       "can I pay at the property?", "can I pay at the hotel?", "can I pay on check-in?", "can I book with my dog?", "can I book a room with a balcony?", "can I pay half now", "may we bring a cake", "who will meet us", "why is it so far", "will it rain", "any balcony?",
       "is there a discount for 3 nights?", "do you have a generator", "can I cancel on the day?", "can I change the booking for free?", "Hello, are you real?", "ok?", "Thanks, is parking included", "does the price include breakfast", "could we get married there", "Ama Mensah, is that fine with a dog?", "can I change rooms later", "what do I get for that price", "can 3 people stay in one room?",
+      "is there a second room?", "are the rooms next to each other?", "could we have 2 rooms next to each other?", "can we get 2 rooms next to each other?", "can we stay after checkout?", "is there a place to stay before check-in?", "is this the last room?", "can we stay 2 nights after checkout?",
+      "is there a room at the end of the house?", "is either room free?", "how much is the second room?", "is there a 2nd room?", "may we have the room next to the house", "can we be 6 with a baby?", "can we come with a baby?", "can we be 3 with 1 child?", "can we stay with our kids?", "is it a full house?", "can we have the whole place to us?",
     ];
     for (const withAI of [false, true]) {
       if (withAI) process.env.ANTHROPIC_API_KEY = "k";
@@ -595,6 +597,25 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
   it("one more night is added to the stay", async () => {
     await say("8 to 10 January");
     expect(await say("can I stay one more night?")).toBe("How many guests will stay Fri 8 to Mon 11 January?");
+  });
+  it("dates next to such a question are kept, after the person", async () => {
+    for (const text of ["is there a second room for 8 to 10 January?", "are the rooms next to each other 8 to 10 January?", "can we come 8 to 10 January with a baby?"]) {
+      tables.conversations = [];
+      const { out, needs } = await ask(text);
+      expect(out, text).toEqual([PERSON, "Do you mean Fri 8 to Sun 10 January? [Yes|Other dates]"]);
+      expect(needs, text).toMatchObject({ kind: "needs_person" });
+    }
+  });
+  it.each(["is there a second room?", "are the rooms next to each other?", "could we have 2 rooms next to each other?", "can we stay after checkout?", "is there a place to stay before check-in?", "can we be 6 with a baby?"])("a new guest: %s", async (text) => {
+    expect(await ask(text)).toMatchObject({ out: [PERSON], needs: { kind: "needs_person" } });
+  });
+  it.each(["is the house available for christmas?", "do you have rooms for the holidays?", "do you have a room next Friday?", "is the house free after Easter?", "do you have rooms in the first week of March?", "is the house free after 8 January?", "do you have a room before the 10th?"])("%s: which exact dates", async (text) => {
+    expect(await say(text)).toMatch(/^Which exact dates would you like to stay\?/);
+  });
+  it("6 with a baby is no count of 1", async () => {
+    await say("8 to 10 January");
+    expect((await ask("6 with a baby")).out).toEqual([PERSON, "How many guests will stay Fri 8 to Sun 10 January?"]);
+    expect(draft().guests).toBeUndefined();
   });
   it("one person is one guest", async () => {
     await say("8 to 10 January");

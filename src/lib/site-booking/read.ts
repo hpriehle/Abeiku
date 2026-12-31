@@ -321,6 +321,8 @@ export function readGuests(input: string, asked = false): number | null {
   const people = "(?:guests?|people|persons?|adults?|child(?:ren)?|kids?|pax|bab(?:y|ies)|infants?|of us)\\b";
   // "A person" is someone to talk to, never a count.
   if (/\ban? persons?\b/.test(text)) return null;
+  // "6 with a baby": six or seven.
+  if (new RegExp(`\\b${N} (?:with|plus|including|incl\\.?) ${N} ${people}`).test(text)) return null;
   const groups = [...text.matchAll(new RegExp(`\\b${N} ${people}`, "g"))];
   if (groups.length) return groups.reduce((sum, g) => sum + count(g[1]), 0) || null;
   const family = new RegExp(`\\b(?:family|group|party) of ${N}\\b|\\bwe(?:'re| are) ${N}$`).exec(text);
@@ -398,6 +400,19 @@ export function isQuestion(input: string): boolean {
 export const asksForStay = (input: string) =>
   !hasClock(input) && !new RegExp(`\\b(?:early|late)\\b(?! (?:in )?${M})|\\blater\\b|\\bat night\\b|\\blook\\b`, "i").test(input) && /\b(?:book|booking|reserve|reservation|stay|spend|available|availability|vacancy|vacancies|free|rooms?|space|house|villa|nights?|how much|prices?|rates?|cost)\b|\b(?:how|what) about\b/i.test(input);
 
+// "Second", "next" or "after" say when only beside a day, month, week or holiday; "a second room" and "after checkout" name no date.
+const ORDER = "(?:first|second|third|fourth|last|next|before|after|around|between|following|previous|every|either|except|end|beginning|middle|early|late|later)\\b";
+const DAY_NO = "\\d{1,2}(?:st|nd|rd|th)?";
+const TIME = `(?:${DAY_NO}(?: ?(?:-|to|and|or|until|till) ?${DAY_NO})? (?:of )?${M}|\\d{1,2}(?:st|nd|rd|th)\\b(?! (?:room|floor|house|night))|\\d+[/.-]\\d+|(?!may (?:i|we|you)\\b)${M}|${WEEKDAY}|(?:week-?ends?|weeks?|days?|months?|years?|today|tonight|tomorrow|easter|christmas|xmas|boxing|holidays?|valentine'?s?|ramadan|eid|independence)\\b)`;
+const FILLER = `(?:(?:the|of|in|on|for|this|to|a|and|or|\\d|${ORDER}) )*`;
+const ORDER_WORDS = new RegExp(`\\b(?!next to\\b)${ORDER} ${FILLER}${TIME}|\\b${TIME},? (?:(?:the|or|and) )?(?!next to\\b)${ORDER}|\\b(${ORDER})`, "gi");
+/** "Can we come with a baby?" asks if that is all right. */
+const WITH_CHILD = new RegExp(`\\b(?:with|bring|including|plus) (?:(?:${N}|my|our|the|small|little|young) )*(?:child(?:ren)?|kids?|bab(?:y|ies)|infants?|toddlers?|newborn)\\b`, "gi");
+/** The question without what is neither a date nor a booking detail in it; the same text when all of it is. */
+export const stayPart = (input: string) =>
+  input.replace(/\s+/g, " ").replace(ORDER_WORDS, (all, loose?: string) => (loose ? " " : all)).replace(WITH_CHILD, " ").replace(/\s+/g, " ").trim();
+const asksOther = (input: string) => stayPart(input) !== input.replace(/\s+/g, " ").trim();
+
 /** Who comes and why: next to dates these ask for nothing. */
 const COMPANY = /\b(?:wife|husband|partner|girlfriend|boyfriend|mother|mum|mom|father|dad|parents|sister|brother|friends?|family|birthday|anniversary|honeymoon|vacation)(?:['’]s)?\b/gi;
 /** The question has more in it than the stay: "can we book 8 to 10 January with our dog?" */
@@ -470,7 +485,7 @@ const asksCancel = only("cancel booking reservation stay room dates date link");
 const asksLink = only("pay payment link make send resend share get have where open lost again here new another where's one doesn't not work works working expired broken");
 /** Only words about a booking, and not about its terms or the time after the arrival. */
 const asksBooking = (text: string, more: RegExp) =>
-  !/\b(?:free|fees?|charged?|early|late|later)\b|\b(?:on|at|upon) (?:arrival|check-?in|the)\b/.test(text) && readStay(text.replace(more, " "), "2027-01-02").clear;
+  !/\b(?:free|fees?|charged?|early|late|later)\b|\b(?:on|at|upon) (?:arrival|check-?in|the)\b/.test(text) && !asksOther(text) && readStay(text.replace(more, " "), "2027-01-02").clear;
 
 /** The intent of a question answers it only when nothing else is asked: "can I pay?", not "can I pay at the hotel?". */
 function answersQuestion(intent: Intent, text: string): boolean {
@@ -491,7 +506,7 @@ function answersQuestion(intent: Intent, text: string): boolean {
       return !/\btake\b/.test(text) && asksBooking(text, /\b(?:see|show|view|photos?|pictures?|suite|more|your|some)\b/g);
     case "price":
       // "Is the price per person?" is not answered by the prices.
-      if (/\bget for\b/.test(text)) return false;
+      if (/\bget for\b/.test(text) || asksOther(text)) return false;
       return !/^\W*(?:is|are|does|do|will|would|can|could|may|why)\b/.test(text) || /\b(?:know|get|have|see|send|give|tell)(?: me| us)? (?:the|your) (?:prices?|rates?|cost)\b/.test(text);
     default:
       return false;

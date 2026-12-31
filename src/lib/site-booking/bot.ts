@@ -21,7 +21,7 @@ import {
 } from "@/lib/whatsapp/tracked-client";
 import type { ButtonAction, Conversation, ConversationContext, ConversationStep, WhatsAppMessage } from "@/lib/whatsapp/types";
 import { siteAvailability, siteCancel, siteHold, siteStatus, type HoldReply, type HoldRequest, type PayMethod, type SiteStatus, type Tier } from "./api";
-import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
+import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, stayPart, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
 import { B, isDown, money, T } from "./texts";
 
 /** Only a person can take this further. The guest has been told so. */
@@ -344,6 +344,16 @@ async function onText(t: Turn): Promise<Result> {
   if (d.ask === "dates" && d.meant && intent === "no") return newDates(t);
   if ((d.ask === "ended" || d.ask === "dates") && intent === "no") return act(t, "cancel");
 
+  // "Is there a second room?", "can we be 6 with a baby?": answered first; only plain dates in it are used after that.
+  const plain = stayPart(text);
+  if (question && !intent && plain !== text.replace(/\s+/g, " ")) {
+    const named = readStay(plain, today).dates;
+    const read: Details = !d.hold && !(t.stay && !d.ask) && named && typeof named === "object" ? readDetails(t, plain, null) : {};
+    const dates = read.dates ?? read.unsure?.dates;
+    const meant = dates && { dates };
+    return readWithAI(t, text, meant ? () => askMeant(t, meant) : undefined);
+  }
+
   const whole = readStay(text, today, d.ask === "dates");
   const change = intent === "change" || (whole.clear && !!whole.dates && /\b(?:instead|change|move|switch)\b/i.test(text) && !(question && /\blater\b/i.test(text)));
   if (d.hold) return onTextWhileHeld(t, intent, change);
@@ -399,9 +409,9 @@ async function onTextWhileHeld(t: Turn, intent: Intent | null, change: boolean):
     (wants.dates && (wants.dates.checkIn !== h.checkIn || (wants.dates.checkOut ?? h.checkOut) !== h.checkOut)) || (wants.guests ?? h.guests) !== h.guests || (wants.rooms ?? h.rooms) !== h.rooms;
   // "Is 15 to 17 January free?" asks for no change, and the link is no answer to it.
   const question = isQuestion(text);
-  if (other && question && !change && !/\b(?:(?:can|could|may) (?:i|we)|possible|want|like)\b.*\b(?:come|book|stay|be|take|move|make|get|arrive|reserve|extend|instead)\b/i.test(text)) return readWithAI(t);
+  if (other && question && !change && !((wants.dates || wants.rooms) && /\b(?:(?:can|could|may) (?:i|we)|possible|want|like)\b.*\b(?:come|book|stay|be|take|move|make|get|arrive|reserve|extend|instead)\b/i.test(text))) return readWithAI(t);
   if (other) return askRelease(t, "change", wants);
-  if (wants.dates || wants.rooms || (wants.guests && !question)) return sendLink(t);
+  if (wants.dates || (!question && (wants.guests || wants.rooms))) return sendLink(t);
   if (change) return askRelease(t, "change");
   if (d.release && (intent === "yes" || intent === "no")) return askRelease(t, d.release.kind, d.release.wants);
   if (/^\W*(?:please )?keep\b/i.test(text)) return sendLink(t);
