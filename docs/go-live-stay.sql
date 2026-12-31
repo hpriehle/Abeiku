@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS stay_messages (
   hotel_id UUID NOT NULL REFERENCES hotels(id) ON DELETE CASCADE,
   booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
   stay_key UUID NOT NULL,          -- booking_group_id for a multi-room booking, else the booking id
-  message TEXT NOT NULL CHECK (message IN ('booked', 'tomorrow', 'breakfast', 'checkout', 'thanks')),
+  message TEXT NOT NULL CHECK (message IN ('booked', 'tomorrow', 'breakfast', 'checkout', 'thanks')
+    OR message ~ '^breakfast_\d{4}-\d{2}-\d{2}$'),  -- asked again for that morning
   template TEXT NOT NULL,          -- the Meta template used, e.g. stay_breakfast_checkout
   -- sending: claimed, answer not saved (never sent again); unconfirmed: WhatsApp gave no clear answer
   status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed', 'unconfirmed', 'skipped')),
@@ -34,6 +35,7 @@ ALTER TABLE bookings
   ADD COLUMN IF NOT EXISTS breakfast_date DATE,                   -- the morning breakfast_time is for
   ADD COLUMN IF NOT EXISTS breakfast_daily BOOLEAN,               -- same time every morning? NULL = not answered
   ADD COLUMN IF NOT EXISTS breakfast_daily_asked_at TIMESTAMPTZ,  -- asked once
+  ADD COLUMN IF NOT EXISTS breakfast_daily_time TEXT,             -- "08:00" once they said every morning; then never asked again
   ADD COLUMN IF NOT EXISTS dietary_needs TEXT;                    -- the guest's words; '' = none
 
 -- Make PostgREST see the new table and columns straight away.

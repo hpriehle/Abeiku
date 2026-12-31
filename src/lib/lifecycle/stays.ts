@@ -22,6 +22,7 @@ export interface StayRow extends Omit<Booking, "phone"> {
   breakfast_date: string | null;
   breakfast_daily: boolean | null;
   breakfast_daily_asked_at: string | null;
+  breakfast_daily_time: string | null;
   dietary_needs: string | null;
 }
 
@@ -91,7 +92,7 @@ export function greetingName(guestName: string): string {
   return /^(mr|mrs|ms|miss|dr|prof|rev)\b/i.test(name) ? name : name.split(" ")[0] || "Guest";
 }
 
-export type StaySlot = "booked" | "tomorrow" | "breakfast" | "checkout" | "thanks";
+export type StaySlot = "booked" | "tomorrow" | "breakfast" | `breakfast_${string}` | "checkout" | "thanks";
 
 export interface StayMessage {
   slot: StaySlot;
@@ -114,6 +115,8 @@ export const TEMPLATES: Record<string, string> = {
   stay_today: `Hi {{1}}, see you today at Aracuya. ${DIRECTIONS}`,
   stay_breakfast: BREAKFAST,
   stay_breakfast_checkout: `${BREAKFAST} Checkout is tomorrow by 11 AM.`,
+  stay_breakfast_next: "Hi {{1}}, what time would you like breakfast tomorrow?",
+  stay_breakfast_next_checkout: "Hi {{1}}, what time would you like breakfast tomorrow? Checkout is by 11 AM.",
   stay_checkout: "Hi {{1}}, checkout is tomorrow by 11 AM. Do you need anything before you go?",
   stay_thanks:
     "Thank you for staying at Aracuya, {{1}}. If you have a minute, a Google review really helps us: https://search.google.com/local/writereview?placeid=ChIJCY6UrQED6A8RSBJULgik0ko\n\nIs there anything we could have done better?",
@@ -139,13 +142,19 @@ export function stayMessages({ booking: b, rooms }: Pick<GuestStay, "booking" | 
   const paidOnArrivalDay = new Date(paidAt).toISOString().slice(0, 10) === b.check_in;
   const lastEvening = addDays(b.check_out, -1);
   const oneNight = lastEvening <= b.check_in;
+  // Every later evening, until they said "same time every morning" or gave the next morning's time.
+  const asksFor = (morning: string) => !b.breakfast_daily_time && b.breakfast_date !== morning;
+  const evenings: string[] = [];
+  for (let day = addDays(b.check_in, 1); day < lastEvening; day = addDays(day, 1)) evenings.push(day);
   return [
     message("booked", "stay_booked", paidAt, [name, rooms, stayDates(b.check_in, b.check_out)]),
     paidOnArrivalDay
       ? message("tomorrow", "stay_today", paidAt, [name], b.check_in)
       : message("tomorrow", "stay_tomorrow", Math.max(at(eve, 10), paidAt), [name], eve),
     message("breakfast", oneNight ? "stay_breakfast_checkout" : "stay_breakfast", at(b.check_in, 18), [name], b.check_in),
-    ...(oneNight ? [] : [message("checkout", "stay_checkout", at(lastEvening, 18), [name], lastEvening)]),
+    ...evenings.filter((day) => asksFor(addDays(day, 1))).map((day) => message(`breakfast_${addDays(day, 1)}`, "stay_breakfast_next", at(day, 18), [name], day)),
+    // One message on the last evening: the same slot with or without the question, so never both.
+    ...(oneNight ? [] : [message("checkout", asksFor(b.check_out) ? "stay_breakfast_next_checkout" : "stay_checkout", at(lastEvening, 18), [name], lastEvening)]),
     message("thanks", "stay_thanks", at(addDays(b.check_out, 1), 11), [name]),
   ];
 }

@@ -57,7 +57,9 @@ describe("breakfast", () => {
     expect(row()).toMatchObject({ breakfast_time: "07:00", breakfast_daily: true });
     at("2027-01-09T18:00");
     await say("breakfast at 9 tomorrow please");
-    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10", breakfast_daily: null });
+    // One other morning: 7 AM stays the time for the rest, and "ok" is not a new "every morning".
+    await say("ok thanks");
+    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10", breakfast_daily: null, breakfast_daily_time: "07:00" });
     expect(answers()).toEqual([
       "Breakfast is at 7 AM tomorrow. Same time every morning? [Yes|No]",
       "Breakfast is at 7 AM every morning.",
@@ -74,8 +76,8 @@ describe("breakfast", () => {
 
   it("time and diet together; a later 'none' or second need never drops an allergy", async () => {
     asked("breakfast");
-    expect(await say("8:30, allergic to nuts")).toMatchObject({ request: { text: "Breakfast at 8:30 AM on Sat 9 January, allergic to nuts" } });
-    expect(answers()).toEqual(["Breakfast is at 8:30 AM tomorrow, and your dietary needs are noted (allergic to nuts)."]);
+    expect(await say("8:30, allergic to nuts")).toMatchObject({ request: { text: `Breakfast at 8:30 AM on Sat 9 January, diet: "allergic to nuts"` } });
+    expect(answers()).toEqual(["Breakfast is at 8:30 AM tomorrow, and we've noted \"allergic to nuts\"."]);
     await say("no eggs");
     await say("no allergies");
     expect(row().dietary_needs).toBe("allergic to nuts; no eggs");
@@ -99,9 +101,10 @@ describe("breakfast", () => {
     asked("breakfast");
     expect(await say("8am, my son can't have kiwi")).toMatchObject({
       status: "needs_person",
-      request: { text: `Breakfast at 8 AM on Sat 9 January, asks: "8am, my son can't have kiwi"` },
+      request: { text: `Breakfast at 8 AM on Sat 9 January, diet to check: "8am, my son can't have kiwi"` },
     });
-    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: null });
+    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: "my son can't have kiwi" });
+    expect(answers()).toEqual([`Breakfast is at 8 AM tomorrow, and we've noted "my son can't have kiwi".`]);
     at("2027-01-09T12:00"); // too late for a breakfast, not for an allergy
     expect(await say("9am, allergic to nuts")).toMatchObject({ status: "needs_person", request: { text: `Asks: "9am, allergic to nuts"` } });
   });
@@ -111,9 +114,28 @@ describe("breakfast", () => {
     await say("We are vegetarian");
     await say("nothing");
     expect(answers()).toEqual([
-      "Noted (vegetarian), what time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]",
+      "We've noted \"We are vegetarian\". What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]",
       "What time would you like breakfast tomorrow? [7 AM|8 AM|9 AM]",
     ]);
+  });
+
+  it("too long to quote: says it is noted, and keeps every word", async () => {
+    asked("breakfast");
+    const text = `We don't eat pork, beef, goat, lamb, ${"shrimps, prawns, crab, lobster, ".repeat(4)}eggs`;
+    await say(text);
+    expect(row().dietary_needs).toBe(text);
+    expect(answers()[0]).toMatch(/^We've noted what you wrote about food\. What time/);
+  });
+
+  it("a later evening's question: a bare no is no breakfast, not 'no dietary needs'; a time is for that morning", async () => {
+    asked("breakfast_2027-01-10", { check_out: "2027-01-11", breakfast_time: "08:00", breakfast_date: "2027-01-09", breakfast_daily: false, breakfast_daily_asked_at: "2027-01-08T18:10:00Z" });
+    Object.assign(db.tables.stay_messages[0], { template: "stay_breakfast_next", created_at: "2027-01-09T18:00:00Z" });
+    at("2027-01-09T18:10");
+    expect(await say("No")).toMatchObject({ status: "needs_person", request: { text: `Asks: "No"` } });
+    expect(row()).toMatchObject({ dietary_needs: null, breakfast_daily: false });
+    await press("9 AM");
+    expect(row()).toMatchObject({ breakfast_time: "09:00", breakfast_date: "2027-01-10" });
+    expect(answers()).toEqual(["Breakfast is at 9 AM tomorrow."]);
   });
 
   it("typed at 6 in the morning means today; after the last breakfast it is not handled", async () => {
@@ -154,6 +176,13 @@ describe("wifi and meals come from the hotel's settings", () => {
     expect(answers()).toEqual(["The wifi password is sea-breeze", "We have Jollof (GHS 40)."]);
     at("2027-01-05T10:00");
     expect(await say("Do you have wifi?", hotel)).toMatchObject({ status: "needs_person" });
+  });
+
+  it("a clear diet is not 'to check' because of the wifi question next to it", async () => {
+    asked("breakfast");
+    expect(await say("8am, no nuts. Wifi password?")).toMatchObject({
+      request: { text: `Breakfast at 8 AM on Sat 9 January, diet: "no nuts", asks: "8am, no nuts. Wifi password?"` },
+    });
   });
 
   it("keeps the breakfast time when only the rest needs a person", async () => {

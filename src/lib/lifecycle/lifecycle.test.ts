@@ -57,16 +57,42 @@ describe("timing", { timeout: 30_000 }, () => {
     expect(meta.sent[0]).toMatchObject({ to: "233240000001", type: "template", template: { language: { code: "en" } } });
   });
 
-  it("3 nights: breakfast once, checkout the evening before leaving", async () => {
+  it("3 nights, no answer: breakfast asked every evening, with checkout on the last one", async () => {
     reset(booking({ check_in: "2027-01-30", check_out: "2027-02-02", rooms_count: 1 }));
     expect(await runFrom("2027-01-28T12:00", "2027-02-05T12:00", 60)).toEqual([
       "01-29 10:00 stay_tomorrow",
       "01-30 18:00 stay_breakfast",
-      "02-01 18:00 stay_checkout",
+      "01-31 18:00 stay_breakfast_next",
+      "02-01 18:00 stay_breakfast_next_checkout",
       "02-03 11:00 stay_thanks",
     ]);
     // Paid on 2 January, long before the first run: recorded, not sent.
     expect(rows().find((r) => r.message === "booked")).toMatchObject({ status: "skipped", error: expect.stringContaining("too late") });
+  });
+
+  // What the guest answered on the first evening (4 nights, so two evenings in between).
+  it.each([
+    ["yes, every morning", { breakfast_daily: true, breakfast_daily_time: "08:00" }, ["01-11 18:00 stay_checkout"]],
+    ["yes, then another time for one morning", { breakfast_daily: null, breakfast_daily_time: "08:00", breakfast_date: "2027-01-10" }, ["01-11 18:00 stay_checkout"]],
+    ["no", { breakfast_daily: false }, ["01-09 18:00 stay_breakfast_next", "01-10 18:00 stay_breakfast_next", "01-11 18:00 stay_breakfast_next_checkout"]],
+    ["a time, and nothing after", {}, ["01-09 18:00 stay_breakfast_next", "01-10 18:00 stay_breakfast_next", "01-11 18:00 stay_breakfast_next_checkout"]],
+  ])("later evenings after: %s", async (_, answer, want) => {
+    reset(booking({ check_out: "2027-01-12", breakfast_time: "08:00", breakfast_date: "2027-01-09", ...answer }));
+    expect(await runFrom("2027-01-09T12:00", "2027-01-12T12:00", 60)).toEqual(want);
+  });
+
+  it("a morning they already gave a time for is not asked about", async () => {
+    reset(booking({ check_out: "2027-01-11", breakfast_time: "09:00", breakfast_date: "2027-01-10", breakfast_daily: false }));
+    expect(await runFrom("2027-01-09T12:00", "2027-01-09T23:00", 60)).toEqual([]);
+    Object.assign(db.tables.bookings[0], { breakfast_date: "2027-01-11" });
+    expect(await runFrom("2027-01-10T12:00", "2027-01-10T23:00", 60)).toEqual(["01-10 18:00 stay_checkout"]);
+  });
+
+  it("one message on the last evening, also when they say 'every morning' right after it", async () => {
+    reset(booking({ check_out: "2027-01-10" }));
+    expect(await runFrom("2027-01-09T17:45", "2027-01-09T18:00")).toEqual(["01-09 18:00 stay_breakfast_next_checkout"]);
+    Object.assign(db.tables.bookings[0], { breakfast_daily: true, breakfast_daily_time: "08:00" });
+    expect(await runFrom("2027-01-09T18:15", "2027-01-09T23:45")).toEqual([]);
   });
 
   it("booked after 10:00 the day before: directions right after stay_booked", async () => {

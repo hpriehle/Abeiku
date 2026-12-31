@@ -14,8 +14,8 @@ describe("after the breakfast question", () => {
     ["half past seven", { breakfast: "07:30" }],
     ["We would like breakfast at 9 o'clock", { breakfast: "09:00" }],
     ["8am, no nuts", { breakfast: "08:00", diet: "no nuts" }],
-    ["8am and no eggs or milk please", { breakfast: "08:00", diet: "no eggs or milk" }],
-    ["8 am. I'm allergic to peanuts, shellfish and eggs", { breakfast: "08:00", diet: "allergic to peanuts, shellfish and eggs" }],
+    ["8am and no eggs or milk please", { breakfast: "08:00", diet: "no eggs or milk please" }],
+    ["8 am. I'm allergic to peanuts, shellfish and eggs", { breakfast: "08:00", diet: "I'm allergic to peanuts, shellfish and eggs" }],
     ["Breakfast at 8 and my wife can't eat pork", { breakfast: "08:00", diet: "my wife can't eat pork" }],
     ["2 of us are vegetarian", { diet: "2 of us are vegetarian" }],
     ["8 of us are vegan", { diet: "8 of us are vegan" }],
@@ -31,7 +31,7 @@ describe("after the breakfast question", () => {
     ["I don't eat in the morning", { person: true }],
     ["Do you have breakfast at 6?", { person: true }],
     ["We don't eat before 9am", { person: true }],
-    ["No nuts at breakfast", { diet: "no nuts" }],
+    ["No nuts at breakfast", { diet: "No nuts at breakfast" }],
     ["No allergies, breakfast at 8", { breakfast: "08:00", diet: "" }],
     // Greetings and thanks never sink the answer.
     ["Good evening, 8am please", { breakfast: "08:00" }],
@@ -62,20 +62,20 @@ describe("after the breakfast question", () => {
     ["There isn’t anything that we cannot eat", { diet: "" }],
     ["No, we can eat everything", { diet: "" }],
     ["9am please, my son can't have eggs", { breakfast: "09:00", diet: "my son can't have eggs" }],
-    ["8am. No shellfish for my wife", { breakfast: "08:00", diet: "no shellfish for my wife" }],
-    ["8, no milk in anything please", { breakfast: "08:00", diet: "no milk in anything" }],
-    ["My daughter doesn't like mushrooms", { diet: "my daughter doesn't like mushrooms" }],
-    ["I'm allergic to nuts", { diet: "allergic to nuts" }],
-    ["no pork please", { diet: "no pork" }],
-    ["We don't eat pork", { diet: "don't eat pork" }],
-    // About food, but not clear: a person reads it, the time is kept.
-    ["8am, nothing we can't eat except pork", { breakfast: "08:00", person: true }],
-    ["8am. Nothing we can't eat, only pork", { breakfast: "08:00", person: true }],
-    ["No, only pork", { person: true }],
-    ["8am, my son can't have kiwi", { breakfast: "08:00", person: true }],
-    ["My son, who can't have eggs, would like 8am", { person: true }],
+    ["8am. No shellfish for my wife", { breakfast: "08:00", diet: "No shellfish for my wife" }],
+    ["8, no milk in anything please", { breakfast: "08:00", diet: "no milk in anything please" }],
+    ["My daughter doesn't like mushrooms", { diet: "My daughter doesn't like mushrooms" }],
+    ["I'm allergic to nuts", { diet: "I'm allergic to nuts" }],
+    ["no pork please", { diet: "no pork please" }],
+    ["We don't eat pork", { diet: "We don't eat pork" }],
+    // About food, but not clear: a person reads it, the time and their words are kept.
+    ["8am, nothing we can't eat except pork", { breakfast: "08:00", diet: "nothing we can't eat except pork", person: true }],
+    ["8am. Nothing we can't eat, only pork", { breakfast: "08:00", diet: "Nothing we can't eat, only pork", person: true }],
+    ["No, only pork", { diet: "No, only pork", person: true }],
+    ["8am, my son can't have kiwi", { breakfast: "08:00", diet: "my son can't have kiwi", person: true }],
+    ["My son, who can't have eggs, would like 8am", { diet: "My son, who can't have eggs, would like 8am", person: true }],
     ["We can't have breakfast at 8", { person: true }],
-    [`${"We had a long drive. ".repeat(15)}I am allergic to nuts`, { person: true }],
+    [`${"We had a long drive. ".repeat(15)}I am allergic to nuts`, { diet: `${"We had a long drive. ".repeat(15)}I am allergic to nuts`, person: true }],
     ["9am, no allergies", { breakfast: "09:00", diet: "" }],
     ["No", { diet: "" }],
     ["8am, nothing", { breakfast: "08:00", diet: "" }],
@@ -138,7 +138,9 @@ describe("with nothing asked", () => {
   cases(null, [
     ["Breakfast at 8 please", { breakfast: "08:00" }],
     ["We arrive at 6pm", { arrival: "6 PM" }],
-    ["I am allergic to nuts", { diet: "allergic to nuts" }],
+    ["I am allergic to nuts", { diet: "I am allergic to nuts" }],
+    ["Not vegetarian", { diet: "" }],
+    ["Everything is great", null],
     ["wifi?", { wifi: true }],
     ["What is the Wi-Fi password", { wifi: true }],
     ["The wifi is not working", { person: true }],
@@ -149,5 +151,72 @@ describe("with nothing asked", () => {
     ["no", null],
     ["The breakfast was great", null],
     ["Is the pool open?", null],
+  ]);
+});
+
+describe("no restrictions, said in many ways", () => {
+  cases("breakfast", [
+    ...[
+      "no", "none", "Nothing", "None at all", "we have no allergies or anything", "we don't have allergies", "We don’t have allergies", "I'm not allergic to anything", "Not vegetarian",
+      "No restrictions for us", "None of us are vegetarian", "No one is allergic to anything", "We eat everything", "We are fine with anything", "No special diet",
+      "No dietary requirements that we know of", "Not that I'm aware of", "I don't have any food allergies or restrictions", "We are neither vegetarian nor vegan",
+      "No, we are not vegetarians", "We have none", "I don't think so", "We haven't got any allergies", "No thank you, we have no allergies", "We're not picky", "No allergies, no restrictions",
+    ].map((text): [string, Understood] => [text, { diet: "" }]),
+    ["8am and no allergies at all", { breakfast: "08:00", diet: "" }],
+    ["9 is good and we have no allergies", { breakfast: "09:00", diet: "" }],
+    ["We don't have allergies so 9 is fine", { breakfast: "09:00", diet: "" }],
+  ]);
+});
+
+describe("only the time goes, the guest's words stay", () => {
+  cases("breakfast", [
+    ["We are vegan so 9am", { breakfast: "09:00", diet: "We are vegan" }],
+    ["We are vegan so 9", { breakfast: "09:00", diet: "We are vegan" }],
+    ["I am vegetarian and 9 is good", { breakfast: "09:00", diet: "I am vegetarian" }],
+    ["9 is good and I am vegetarian", { breakfast: "09:00", diet: "I am vegetarian" }],
+    ["8am we are vegan", { breakfast: "08:00", diet: "we are vegan" }],
+    ["8a.m. no nuts", { breakfast: "08:00", diet: "no nuts" }],
+    ["We are vegan at half past eight", { breakfast: "08:30", diet: "We are vegan" }],
+    ["We'd like breakfast at 8 and don't eat pork", { breakfast: "08:00", diet: "don't eat pork" }],
+    ["We want a vegetarian breakfast at 8", { breakfast: "08:00", diet: "We want a vegetarian breakfast" }],
+    ["I'm allergic to nuts breakfast at 8", { breakfast: "08:00", diet: "I'm allergic to nuts" }],
+    ["I'm allergic to nuts I'd like 8am", { breakfast: "08:00", diet: "I'm allergic to nuts" }],
+    ["no pork for him and for me at 8", { breakfast: "08:00", diet: "no pork for him and for me" }],
+    ["8am me and my wife are vegan", { breakfast: "08:00", diet: "me and my wife are vegan" }],
+    ["I can't eat dairy (cheese is OK) 8am", { breakfast: "08:00", diet: "I can't eat dairy (cheese is OK)" }],
+    ["Hi Dan, my wife is vegan. 9am. Thanks!", { breakfast: "09:00", diet: "my wife is vegan" }],
+    ["no nuts, 8am, no milk", { breakfast: "08:00", diet: "no nuts, no milk" }],
+    ["Vegetarian but eggs are fine, 8:30", { breakfast: "08:30", diet: "Vegetarian but eggs are fine" }],
+    // The time can't be cut off cleanly, or a "no" with more to it: every word stays, and a person reads it.
+    ["I'm vegan so 8am and no nuts", { breakfast: "08:00", diet: "I'm vegan so 8am and no nuts", person: true }],
+    ["vegan breakfast at 8 for two", { breakfast: "08:00", diet: "vegan breakfast at 8 for two", person: true }],
+    ["allergic to shellfish at 8 or 9", { diet: "allergic to shellfish at 8 or 9", person: true }],
+    ["I'm not allergic to anything but nuts", { diet: "I'm not allergic to anything but nuts", person: true }],
+    ["I'm not vegetarian but I don't eat pork", { diet: "I'm not vegetarian but I don't eat pork", person: true }],
+    ["No allergies except shellfish", { diet: "No allergies except shellfish", person: true }],
+    ["No allergies, but my wife is vegan", { diet: "No allergies, but my wife is vegan", person: true }],
+    ["No allergies, eggs make me sick", { diet: "No allergies, eggs make me sick", person: true }],
+    ["I'm allergic to nuts, kiwi, 8am", { breakfast: "08:00", diet: "I'm allergic to nuts, kiwi", person: true }],
+    ["I'm allergic to nuts and the shower is broken", { diet: "I'm allergic to nuts and the shower is broken", person: true }],
+    ["I had a bad reaction to nuts, 8am", { breakfast: "08:00", diet: "I had a bad reaction to nuts", person: true }],
+    ["Can you do gluten free? I'm coeliac", { diet: "I'm coeliac", person: true }],
+    // About food or the stay, but no dietary need: never recorded.
+    ["The eggs weren't nice", { person: true }],
+    ["The vegan breakfast was great", { person: true }],
+    ["We can't have a shower", { person: true }],
+    ["Do you have vegan food", { person: true }],
+    ["Everything is perfect, thank you", null],
+  ]);
+});
+
+describe("after a later evening's question, which asks for a time only", () => {
+  cases("morning", [
+    ["9", { breakfast: "09:00" }],
+    ["No", { person: true }],
+    ["none", { person: true }],
+    ["no breakfast", { person: true }],
+    ["7:30, no nuts either", { breakfast: "07:30", diet: "no nuts either" }],
+    ["vegan please, 9", { breakfast: "09:00", diet: "vegan please" }],
+    ["no allergies, 8", { breakfast: "08:00", diet: "" }],
   ]);
 });

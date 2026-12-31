@@ -85,7 +85,7 @@ export function booking(over: Row = {}): Row {
     id: `b${++seq}`, hotel_id: "h1", phone: "+233 24 000 0001", guest_name: "Ama Mensah", source: "aracuya_web", rooms_count: 3,
     check_in: "2027-01-08", check_out: "2027-01-09", payment_status: "paid", booking_status: "confirmed", booking_group_id: null,
     paid_at: "2027-01-02T12:00:00Z", created_at: "2027-01-02T12:00:00Z", arrival_time: null, breakfast_time: null, breakfast_date: null,
-    breakfast_daily: null, breakfast_daily_asked_at: null, dietary_needs: null, ...over,
+    breakfast_daily: null, breakfast_daily_asked_at: null, breakfast_daily_time: null, dietary_needs: null, ...over,
   };
 }
 

@@ -36,7 +36,7 @@ const BREAKFAST_BUTTONS: ButtonAction[] = ["7 AM", "8 AM", "9 AM"].map((title) =
 async function lastAsked(stay: GuestStay): Promise<Asked> {
   const { data, error } = await supabase
     .from("stay_messages")
-    .select("message, created_at")
+    .select("message, template, created_at")
     .eq("stay_key", stay.key)
     .in("status", ["sent", "sending", "unconfirmed"])
     .order("created_at", { ascending: false })
@@ -44,7 +44,8 @@ async function lastAsked(stay: GuestStay): Promise<Asked> {
   if (error) throw new Error(error.message);
   const last = data?.[0];
   const dailyAt = stay.booking.breakfast_daily_asked_at;
-  if (dailyAt && stay.booking.breakfast_daily === null && Date.parse(dailyAt) >= Date.parse(last?.created_at ?? dailyAt)) return "daily";
+  if (dailyAt && stay.booking.breakfast_daily === null && !stay.booking.breakfast_daily_time && Date.parse(dailyAt) >= Date.parse(last?.created_at ?? dailyAt)) return "daily";
+  if (last?.template?.startsWith("stay_breakfast_next")) return "morning";
   return last?.message === "tomorrow" ? "arrival" : last?.message === "breakfast" ? "breakfast" : null;
 }
 
@@ -124,6 +125,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   if (u.daily !== undefined) {
     if (!b.breakfast_time) return unusable;
     patch.breakfast_daily = u.daily;
+    patch.breakfast_daily_time = u.daily ? b.breakfast_time : null;
     const time = clock(b.breakfast_time);
     const only = dayText(b.breakfast_date!);
     request.push(u.daily ? `Breakfast at ${time} every morning` : `Breakfast at ${time} on ${only} only`);
@@ -134,17 +136,19 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   if (diet !== undefined) {
     // Never lose an allergy to a later "no" or to a second one.
     const known = b.dietary_needs ?? "";
-    patch.dietary_needs = !diet || known.split("; ").includes(diet) ? known : [known, diet].filter(Boolean).join("; ");
-    request.push(diet || "no dietary needs");
+    patch.dietary_needs = !diet || `; ${known}; `.includes(`; ${diet}; `) ? known : [known, diet].filter(Boolean).join("; ");
+    if (!diet) request.push("no dietary needs");
+    else if (!person) request.push(`diet: "${diet.slice(0, 900)}"`);
   }
-  const dietNote = diet ? `your dietary needs are noted (${diet})` : "";
+  // Their words or none at all, never a summary.
+  const dietNote = diet ? (diet.length <= 120 ? `we've noted "${diet}"` : "we've noted what you wrote about food") : "";
   if (u.breakfast) {
     replies.push(`Breakfast is at ${clock(u.breakfast)} ${when}${dietNote && `, and ${dietNote}`}.`);
-  } else if (diet !== undefined && asked === "breakfast" && !b.breakfast_time) {
-    replies.push(`${diet ? `Noted (${diet}), what` : "What"} time would you like breakfast tomorrow?`);
+  } else if (diet !== undefined && !u.person && asked === "breakfast" && !b.breakfast_time) {
+    replies.push(`${dietNote && `W${dietNote.slice(1)}. `}What time would you like breakfast tomorrow?`);
     buttons = BREAKFAST_BUTTONS;
   } else if (diet !== undefined) {
-    replies.push(diet ? `Y${dietNote.slice(1)}.` : "Noted, no dietary needs.");
+    replies.push(diet ? `W${dietNote.slice(1)}.` : "Noted, no dietary needs.");
   }
 
   if (u.wifi) {
@@ -186,7 +190,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
 
   if (replies.length) await reply(hotel, stay, replies.join(" "), buttons);
 
-  if (person) request.push(asks);
+  if (person) request.push(diet && u.person ? `diet to check: ${asks.slice(6)}` : asks);
   const words = request.join(", ");
   const forManager: StayRequest = { guest: b.guest_name, room: stay.rooms, text: words.charAt(0).toUpperCase() + words.slice(1) };
   if (person) return { status: "needs_person", request: forManager };
