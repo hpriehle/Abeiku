@@ -37,7 +37,23 @@ const FOOD = words(
 const NO_FOOD = words("no not without avoid any or nor and");
 const YES = words("yes yeah yep sure ok okay same every everyday daily fine perfect good great works day days mornings");
 
-const STRONG_DIET = /\b(allerg\w*|intoleran\w*|vegetarians?|vegans?|pescatarians?|halal|kosher|coeliac|celiac|diabetic|diabetes|gluten.?free|(dairy|lactose|nut|sugar).?free|(can't|cant|cannot|can not|don't|dont|doesn't|doesnt|do not|does not|won't) eat)\b/;
+// Who a restriction is for, and the loose words around it: "no milk in anything for my son".
+const WHO = words(
+  "wife husband son sons daughter daughters kid kids child children baby toddler mother mum mom father dad parents friend friends partner girlfriend boyfriend sister brother " +
+    "guest guests person people one two three he she they him her his them their anything everything",
+);
+
+const NEVER = "(can't|cant|cannot|can not|don't|dont|doesn't|doesnt|do not|does not|won't|wont|shouldn't|should not|mustn't|must not)";
+const DIET_WORD = /\b(allerg\w*|intoleran\w*|vegetarians?|vegans?|pescatarians?|halal|kosher|coeliac|celiac|diabetic|diabetes|gluten.?free|(dairy|lactose|nut|sugar).?free)\b/;
+const NEVER_EAT = new RegExp(`\\b${NEVER} eat\\b`);
+// These need a food in the sentence: "we can't have breakfast at 8" is no diet.
+const NEVER_HAVE = new RegExp(`\\b((can't|cant|cannot|can not|shouldn't|should not|mustn't|must not) (have|take|do)|${NEVER} (drink|like|want|tolerate|handle|stand)|hates?|dislikes?)\\b`);
+/** "there's nothing we can't eat": two negatives, so no diet at all. */
+const ALL_EATEN = new RegExp(`^((there's|theres|is|are|isn't|isnt|not) )*(nothing|anything|none|no foods?)( at all| really)?( that| which)? (i|we|they|he|she|anyone|any of us) ${NEVER} (eat|have|drink)( at all| really)?$`);
+/** The same with more around it ("nothing we can't eat except pork"): not for us to untangle. */
+const TWO_NEGATIVES = new RegExp(`\\b(nothing|anything|none|no foods?)\\b.*\\b${NEVER} (eat|have|drink)\\b`);
+const LIMIT_HINT = /\b(no|not|nothing|without|avoid|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
+
 const LIMITS = "((food )?allerg\\w*|(food )?intoleranc\\w*|(dietary |food )?(restrictions?|requirements?|needs))";
 const NO_DIET = new RegExp(`^((no|don't have any|do not have any|without any) ${LIMITS}(( or| and)( no)? ${LIMITS})*|everything|anything)$`);
 const NOTHING = /^(no|nope|nah|none|nothing|nothing at all|not really|no nothing|no thats it|no that's it)$/;
@@ -74,6 +90,22 @@ function core(s: string): string {
   while (t.length && FILLER.has(t[t.length - 1])) t.pop();
   return t.join(" ");
 }
+
+const LEAD = new Set([...FILLER].filter((w) => !["my", "our", "all", "both"].includes(w)));
+const TAIL = words("please pls plz thanks thank you and or at around about by for in the morning tomorrow today breakfast ok okay");
+
+/** A restriction in the guest's own words, who it is for included; only what surrounds it goes. */
+function dietWords(s: string): string {
+  const t = s.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+  while (t.length && LEAD.has(t[0])) t.shift();
+  while (t.length && TAIL.has(t[t.length - 1])) t.pop();
+  return t.join(" ");
+}
+
+const hasFood = (s: string) => tokens(s).some((t) => FOOD.has(t) && !/^foods?$/.test(t));
+/** May be about what a guest can't eat: then a person has to read it when we don't understand it. */
+const maybeDiet = (s: string, asked: Asked) =>
+  DIET_WORD.test(s) || NEVER_EAT.test(s) || /\b(diet\w*|restrictions?)\b/.test(s) || (asked === "breakfast" && NEVER_HAVE.test(s)) || (hasFood(s) && (asked === "breakfast" || asked === "daily" || LIMIT_HINT.test(s)));
 
 interface Time {
   hour: number;
@@ -128,10 +160,16 @@ function arrivalTime(times: Time[], clause: string): string | null {
 }
 
 export function parseStayText(text: string, asked: Asked): Understood | null {
+  // An allergy is never just "not understood".
+  return parse(text, asked) ?? (maybeDiet(normalize(text), asked) ? { person: true } : null);
+}
+
+function parse(text: string, asked: Asked): Understood | null {
   // A long message says more than an answer.
   if (text.length > 300) return null;
   const out: Understood = {};
   const clauses = normalize(text).split(/[,;!\n]+|\.(?!\d)|(?<=\?)/).map((c) => c.trim()).filter((c) => /[\p{L}\p{N}]/u.test(c));
+  let unsure = false; // something about food we could not read
   let dietOpen = false; // "allergic to nuts, eggs and milk" goes on after the comma
 
   for (const clause of clauses) {
@@ -146,14 +184,15 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
       continue;
     }
 
-    const strong = STRONG_DIET.test(clause);
+    const strong = DIET_WORD.test(clause) || NEVER_EAT.test(clause) || (NEVER_HAVE.test(clause) && hasFood(clause));
     const { times, rest } = takeTimes(clause, strong);
     const bare = core(rest);
 
     let diet: string | null = null;
-    if (NO_DIET.test(bare) || (NOTHING.test(bare) && asked === "breakfast")) diet = "";
-    else if (strong) diet = bare;
-    else if (only(rest, FILLER, FOOD, NO_FOOD) && tokens(rest).some((t) => FOOD.has(t)) && (inDiet || /\b(no|not|without|avoid)\b/.test(rest))) diet = bare;
+    const own = dietWords(rest);
+    if (NO_DIET.test(bare) || ALL_EATEN.test(own) || (NOTHING.test(bare) && asked === "breakfast")) diet = "";
+    else if (strong && !TWO_NEGATIVES.test(own)) diet = own;
+    else if (only(rest, FILLER, FOOD, NO_FOOD, WHO) && hasFood(rest) && (inDiet || /\b(no|not|without|avoid)\b/.test(rest))) diet = own;
 
     if (diet !== null) {
       if (question) {
@@ -176,7 +215,8 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
         if (/\b(menu|what|what's|whats|which)\b/.test(clause) && !/\btime\b/.test(clause)) out.menu = true;
         else out.person = true;
       } else if (!only(rest, FILLER)) {
-        return null;
+        if (!maybeDiet(clause, asked)) return null;
+        out.person = unsure = true;
       }
       continue;
     }
@@ -191,7 +231,9 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
         out.person = true; // "can we have dinner at 7"
         continue;
       }
-      return null;
+      // Keep the time; a person reads the rest. "We can't have breakfast at 8" is no time to keep.
+      if (arrival || !(hasFood(clause) || DIET_WORD.test(clause) || NEVER_EAT.test(clause))) return null;
+      out.person = unsure = true;
     }
 
     if (arrival) {
@@ -207,6 +249,8 @@ export function parseStayText(text: string, asked: Asked): Understood | null {
     }
   }
 
+  // "No, only pork": not the "no dietary needs" it starts with.
+  if (unsure && out.diet === "") delete out.diet;
   // "Yes, 9 AM": the same time or a new one? A person reads it.
   if (out.daily !== undefined && out.breakfast) return null;
   return Object.keys(out).length ? out : null;

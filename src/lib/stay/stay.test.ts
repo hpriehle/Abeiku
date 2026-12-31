@@ -81,6 +81,24 @@ describe("breakfast", () => {
     expect(row().dietary_needs).toBe("allergic to nuts; no eggs");
   });
 
+  it("nothing they can't eat is no dietary need", async () => {
+    asked("breakfast", { check_out: "2027-01-11" });
+    expect(await say("There's nothing we can't eat, 8 please")).toMatchObject({ status: "handled", request: { text: "Breakfast at 8 AM on Sat 9 January, no dietary needs" } });
+    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: "" });
+    expect(answers()).toEqual(["Breakfast is at 8 AM tomorrow. Same time every morning? [Yes|No]"]);
+  });
+
+  it("a food limit we can't read goes to a person in full, with the time kept", async () => {
+    asked("breakfast");
+    expect(await say("8am, my son can't have kiwi")).toMatchObject({
+      status: "needs_person",
+      request: { text: `Breakfast at 8 AM on Sat 9 January, asks: "8am, my son can't have kiwi"` },
+    });
+    expect(row()).toMatchObject({ breakfast_time: "08:00", dietary_needs: null });
+    at("2027-01-09T12:00"); // too late for a breakfast, not for an allergy
+    expect(await say("9am, allergic to nuts")).toMatchObject({ status: "needs_person", request: { text: `Asks: "9am, allergic to nuts"` } });
+  });
+
   it("diet without a time: asks for the time", async () => {
     asked("breakfast");
     await say("We are vegetarian");

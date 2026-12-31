@@ -92,6 +92,11 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   const u: Understood | null = buttonId === DAILY_YES ? { daily: true } : buttonId === DAILY_NO ? { daily: false } : parseStayText(text, asked);
   if (!u) return none;
 
+  const asks = `asks: "${text.replace(/\s+/g, " ").slice(0, 900)}"`;
+  // The time makes no sense now, but what they can't eat must still reach a person.
+  const unusable: StayResult =
+    u.diet || u.person ? { status: "needs_person", request: { guest: b.guest_name, room: stay.rooms, text: `A${asks.slice(1)}` } } : none;
+
   const patch: Partial<StayRow> = {};
   const replies: string[] = [];
   const request: string[] = [];
@@ -99,7 +104,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   let person = u.person ?? false;
 
   if (u.arrival) {
-    if (today > b.check_in) return none; // already here: about something else
+    if (today > b.check_in) return unusable; // already here: about something else
     patch.arrival_time = u.arrival;
     request.push(`Arrives around ${u.arrival}`);
     const [, h, half] = /^(\d+)\S* (AM|PM)/.exec(u.arrival)!;
@@ -110,14 +115,14 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   let when = "";
   if (u.breakfast) {
     const day = breakfastDay(b, u, now);
-    if (!day) return none;
+    if (!day) return unusable;
     // A new time is for that morning only, until they say every morning.
     Object.assign(patch, { breakfast_time: u.breakfast, breakfast_date: day, breakfast_daily: null });
     when = day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : `on ${dayText(day)}`;
     request.push(`Breakfast at ${clock(u.breakfast)} on ${dayText(day)}`);
   }
   if (u.daily !== undefined) {
-    if (!b.breakfast_time) return none;
+    if (!b.breakfast_time) return unusable;
     patch.breakfast_daily = u.daily;
     const time = clock(b.breakfast_time);
     const only = dayText(b.breakfast_date!);
@@ -129,7 +134,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   if (diet !== undefined) {
     // Never lose an allergy to a later "no" or to a second one.
     const known = b.dietary_needs ?? "";
-    patch.dietary_needs = !diet || known.includes(diet) ? known : [known, diet].filter(Boolean).join("; ");
+    patch.dietary_needs = !diet || known.split("; ").includes(diet) ? known : [known, diet].filter(Boolean).join("; ");
     request.push(diet || "no dietary needs");
   }
   const dietNote = diet ? `your dietary needs are noted (${diet})` : "";
@@ -181,7 +186,7 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
 
   if (replies.length) await reply(hotel, stay, replies.join(" "), buttons);
 
-  if (person) request.push(`asks: "${text.replace(/\s+/g, " ").slice(0, 300)}"`);
+  if (person) request.push(asks);
   const words = request.join(", ");
   const forManager: StayRequest = { guest: b.guest_name, room: stay.rooms, text: words.charAt(0).toUpperCase() + words.slice(1) };
   if (person) return { status: "needs_person", request: forManager };
