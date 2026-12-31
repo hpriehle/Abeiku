@@ -125,7 +125,7 @@ describe("Abeiku -> hub", () => {
     await status("wamid.2", "failed", [{ code: 131026, title: "Message undeliverable" }]);
     await status("wamid.ALERT", "read"); // a booking alert to the manager
     await afterResponse();
-    expect(synced().slice(1)).toEqual([
+    expect(synced().filter((e) => e.event === "status")).toEqual([
       { event: "status", site: "aracuya-site", id: "wamid.2", status: "delivered", error: null },
       { event: "status", site: "aracuya-site", id: "wamid.2", status: "failed", error: "131026: Message undeliverable" },
     ]);
@@ -148,15 +148,53 @@ describe("Abeiku -> hub", () => {
     await status("wamid.2", "read");
     await afterResponse();
     expect(messages()).toHaveLength(2);
-    expect(waiting()).toHaveLength(3);
+    expect(waiting().map((w) => (w.payload as { event: string }).event)).toEqual(["message", "message", "message", "status"]);
     expect((await runCron()).status).toBe(502);
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toMatch(/Ama|233200000001|Friday|hub-token/);
 
     fakes.hubStatus = 200;
     const res = await runCron();
-    expect(await res.json()).toEqual({ ok: true, sent: 3, refused: 0 });
-    expect(synced().map((e) => [e.event, e.id])).toEqual([["message", "wamid.1"], ["message", "wamid.2"], ["status", "wamid.2"]]);
+    expect(await res.json()).toMatchObject({ ok: true, refused: 0 });
+    const firsts = [...new Set(synced().map((e) => `${e.event} ${e.id}`))]; // repeats left out, as the hub does
+    expect(firsts).toEqual(["message wamid.1", "message wamid.2", "status wamid.2"]);
     expect(waiting()).toEqual([]);
+  });
+
+  // As the Beelink send scripts do: straight into chat_messages, no recordMessage.
+  const scriptStores = (id: string, over: object = {}) => {
+    fakes.tables.conversations = [{ id: "c1", hotel_id: "h1", phone: GUEST, guest_name: "Ama" }];
+    (fakes.tables.chat_messages ??= []).push({
+      id, hotel_id: "h1", conversation_id: "c1", phone: GUEST, direction: "outbound", message_type: "admin_reply", body: "Yes, Friday is free",
+      sender_type: "admin", sender_name: "Maddie", wa_message_id: id, created_at: new Date().toISOString(), ...over,
+    });
+  };
+  const scriptReply = { event: "message", id: "wamid.S", direction: "out", sent_from: "abeiku", type: "text", phone: `+${GUEST}`, name: "Ama", body: "Yes, Friday is free" };
+
+  it("reply a script stored itself: its first status brings the message along, before the status", async () => {
+    scriptStores("wamid.S");
+    await status("wamid.S", "delivered");
+    await afterResponse();
+    expect(synced()).toEqual([expect.objectContaining(scriptReply), { event: "status", site: "aracuya-site", id: "wamid.S", status: "delivered", error: null }]);
+  });
+
+  it("status before its row: nothing queued then; the cron sends the message, and the next status follows", async () => {
+    await status("wamid.S", "sent");
+    expect(waiting()).toEqual([]);
+    scriptStores("wamid.S");
+    expect(await (await runCron()).json()).toEqual({ ok: true, sent: 1, refused: 0 });
+    expect(synced()).toEqual([expect.objectContaining(scriptReply)]);
+    await status("wamid.S", "read");
+    await afterResponse();
+    expect(synced().at(-1)).toMatchObject({ event: "status", id: "wamid.S", status: "read" });
+  });
+
+  it("the cron takes only messages of the last 15 minutes, of hotels that are switched on", async () => {
+    scriptStores("wamid.OLD", { created_at: new Date(Date.now() - 16 * 60_000).toISOString() });
+    scriptStores("wamid.OTHER", { hotel_id: "h2" });
+    fakes.tables.hotels.push({ ...HOTEL, id: "h2", slug: "riverside", whatsapp_phone_number_id: "PNID2" });
+    scriptStores("wamid.S");
+    await runCron();
+    expect(synced().map((e) => e.id)).toEqual(["wamid.S"]);
   });
 
   it("an event the hub refuses is kept but doesn't block the next ones", async () => {
