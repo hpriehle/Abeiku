@@ -3,7 +3,7 @@
 
 import { redirect } from "next/navigation";
 import { getHotelById, getPaymentByPaystackReference } from "@/lib/db";
-import { isBookingBotEnabled } from "@/lib/whatsapp/inbound";
+import { botAnswers } from "@/lib/whatsapp/inbound";
 import { verifyTransaction } from "@/lib/payments/paystack";
 
 export default async function PaymentCallbackPage({
@@ -18,7 +18,7 @@ export default async function PaymentCallbackPage({
   const payment = reference ? await getPaymentByPaystackReference(reference) : null;
   const hotel = payment && (await getHotelById(payment.hotel_id));
   if (!reference || !hotel) redirect("/");
-  if (!isBookingBotEnabled(hotel)) redirect(`/widget/${hotel.slug}`);
+  if (!botAnswers(hotel, payment.phone ?? "")) redirect(`/widget/${hotel.slug}`);
 
   let success = false;
   let errorMessage = "";

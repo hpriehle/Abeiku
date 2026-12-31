@@ -6,11 +6,12 @@ import { addDays } from "@/lib/bookings/calendar-view";
 import { hotelStorage } from "@/lib/hotel-context";
 import { dayText, guestPhone, loadStays, stayMessagesOn, type GuestStay, type StayRow } from "@/lib/lifecycle/stays";
 import { opsAlert } from "@/lib/ops/alerts";
+import { menuItems, parseOrder } from "@/lib/guest-requests/order";
 import { supabase } from "@/lib/supabase/client";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { sendButtons, sendText } from "@/lib/whatsapp/client";
 import type { ButtonAction, WhatsAppMessage } from "@/lib/whatsapp/types";
-import { arrivalTime, bareNone, bareTime, bareYesNo, breakfastTime, clockText, isCourtesy, namesDiet, question } from "./parse";
+import { arrivalTime, bareNone, bareTime, bareYesNo, breakfastTime, clockText, isCourtesy, isProblem, isRequest, namesDiet, needsNothing, question, saysLimit } from "./parse";
 
 /** For the manager alert (template stay_guest_request). */
 export interface StayRequest {
@@ -41,9 +42,10 @@ const DAILY_BUTTONS: ButtonAction[] = [
 const ASK_TIME = "What time would you like breakfast?";
 const ASK_DAILY = "Same time every morning?";
 const NOTED = "Thank you, noted.";
+const GOODBYE = "Thank you. Have a safe trip home.";
 
 type Asked =
-  | { about: "arrival" | "daily" }
+  | { about: "arrival" | "daily" | "checkout" }
   /** `diet`: it asked what they can't eat as well; a later evening's question asks for the time only. */
   | { about: "breakfast"; diet: boolean; morning: string }
   | null;
@@ -62,6 +64,7 @@ async function lastAsked({ key, booking: b }: GuestStay, now: Date): Promise<Ask
   const dailyAt = b.breakfast_daily_asked_at;
   if (dailyAt && b.breakfast_daily === null && !b.breakfast_daily_time && Date.parse(dailyAt) >= Date.parse(last?.created_at ?? dailyAt)) return { about: "daily" };
   if (last?.message === "tomorrow") return now.toISOString().slice(0, 10) <= b.check_in ? { about: "arrival" } : null;
+  if (last?.template === "stay_checkout") return { about: "checkout" };
   const diet = last?.message === "breakfast";
   if (!diet && !last?.template?.startsWith("stay_breakfast_next")) return null;
   const morning = diet ? addDays(b.check_in, 1) : last.message === "checkout" ? b.check_out : last.message.slice("breakfast_".length);
@@ -112,7 +115,8 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   const pressed = !!time && (!!message.button || !!buttonId?.startsWith(BREAKFAST));
   if (message.button && !pressed) return none;
   const asked = await lastAsked(stay, now);
-  const about = pressed ? "breakfast" : asked?.about;
+  // "Do you need anything before you go?" only gives a meaning to "no thank you".
+  const about = pressed ? "breakfast" : asked?.about === "checkout" ? undefined : asked?.about;
   // Still to be asked again: no time for that morning, and the last button is not in the past.
   const timeOpen =
     asked?.about === "breakfast" && !b.breakfast_daily_time && (b.breakfast_date ?? "") < asked.morning && now.toISOString() < `${asked.morning}T09`;
@@ -170,6 +174,14 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
     return { status: "handled" };
   }
 
+  if (asked?.about === "checkout" && needsNothing(text)) {
+    await send(GOODBYE);
+    return { status: "handled" };
+  }
+
+  // The caller confirms an order.
+  if (parseOrder(text, menuItems(hotel))) return none;
+
   // 2. A question to us.
   const q = question(text);
   const answer = q?.about === "wifi" ? wifiText(hotel, b, today) : q?.about === "menu" ? menuText(hotel) : null;
@@ -179,18 +191,23 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
     return !about && q.about === "other" && !/wi-?\s?fi|internet|wlan/i.test(text) ? none : { status: "needs_person", request: request(`Asks: ${quoted}`) };
   }
 
-  // Any other question goes to a person; its words are kept too, as it may say more than it asks.
-  if (q?.opens && (q.about === "meal" || q.about === "other") && about) {
-    if (about !== "arrival") await keepWords(hotel, b, text);
+  // 3. Anything else is not interpreted: a person reads it. Kept with the stay when it says what they
+  // don't eat, or when it can be the answer to that question: nothing kept yet, and nothing they ask of us.
+  if (!about && !namesDiet(text)) return none;
+  const problem = isProblem(text);
+  const wants = !!q || problem || isRequest(text);
+  const eating = about === "breakfast" || about === "daily";
+  const keep = namesDiet(text) || (eating && (saysLimit(text) || (b.dietary_needs === null && !wants)));
+
+  // A person answers these.
+  if (problem || (q?.opens && (q.about === "meal" || q.about === "other")) || (wants && !keep && !answer)) {
+    if (keep) await keepWords(hotel, b, text);
     return { status: "needs_person", request: request(`Asks: ${quoted}`) };
   }
-
-  // 3. Anything else is not interpreted: their words are kept, a person reads them, and they get an answer.
-  if (!about && !namesDiet(text)) return none;
   // "No" to a later evening's "what time?" is no dietary need, and no reason to ask again.
   if (no && asked?.about === "breakfast") await send(NOTED);
   else {
-    if (!breakfast && (about !== "arrival" || namesDiet(text))) await keepWords(hotel, b, text);
+    if (!breakfast && keep) await keepWords(hotel, b, text);
     if (answer) await send(answer);
     await noted();
   }

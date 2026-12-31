@@ -168,8 +168,11 @@ export async function handleSiteBooking(hotel: Hotel, phone: string, message: Wh
     else if (Date.parse(d.hold.expiresAt) <= Date.now()) {
       const s = await siteStatus(d.hold.bookingId);
       if (s.ok && s.status !== "hold") {
-        if (s.status === "confirmed" || s.status === "paid_not_confirmed") return paidThenAsked(t, d.hold, s.status);
-        endHold(t);
+        // Told when the report came, or the stay is over: no "your payment has arrived" now.
+        const old = s.status === "confirmed" && ((await recordPaid(t, d.hold)) === "known" || d.hold.checkOut < today);
+        if (!old && paidStatus(s.status)) return paidThenAsked(t, d.hold, s.status);
+        if (old) t.d = finished(d);
+        else endHold(t);
       }
     }
   }
@@ -1109,7 +1112,7 @@ async function claimsPaid(t: Turn): Promise<Result> {
   const holds = [d.hold, ...(d.old ?? [])].filter((h): h is Hold => !!h);
   let newest: { h: Hold; status: SiteStatus } | undefined;
   for (const h of holds) {
-    if (stay && refOf(stay) === h.bookingId) continue;
+    if (h.checkOut < t.today || (stay && refOf(stay) === h.bookingId)) continue;
     const s = await siteStatus(h.bookingId);
     if (!s.ok) return person(t, T.siteDown, `Says they paid, and the site did not answer (${s.code}): ${what(h)}`, h.bookingId);
     if (paidStatus(s.status)) return tellStatus(t, h, s.status);
@@ -1141,8 +1144,8 @@ async function tellStatus(t: Turn, h: Hold, status: SiteStatus): Promise<Result>
   }
 }
 
-/** The same as the site's paid report, for when the guest is faster or the report got lost. A later report is then a repeat. */
-async function recordPaid(t: Turn, h: Hold): Promise<boolean> {
+/** The same as the site's paid report, for when the guest is faster or the report got lost. A later report is then a repeat. "known": the report came before. */
+async function recordPaid(t: Turn, h: Hold): Promise<"new" | "known" | false> {
   try {
     const res = await recordBookingReport({
       ...reportDeps,
@@ -1154,7 +1157,7 @@ async function recordPaid(t: Turn, h: Hold): Promise<boolean> {
         paid_at: new Date().toISOString(), guest_name: h.name, guest_phone: `+${t.phone}`, rooms_count: h.rooms, guests: h.guests,
       },
     });
-    if (res.status === 200) return true;
+    if (res.status === 200) return res.body.duplicate ? "known" : "new";
     throw new Error(`report answered ${res.status}`);
   } catch (err) {
     await opsAlert("site-booking", `Paid booking ${h.bookingId} of ${t.hotel.name} could not be saved`, err);

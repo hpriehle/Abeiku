@@ -14,7 +14,7 @@ import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
 import { opsAlert } from "@/lib/ops/alerts";
-import { answerBooked, asksText, botIsQuiet, markNeedsPerson, needsNoAnswer, paidStay, requestForManager } from "@/lib/guest-requests";
+import { answerBooked, answerFeedback, asksText, botIsQuiet, markNeedsPerson, needsNoAnswer, paidStay, requestForManager } from "@/lib/guest-requests";
 import { startsNewChat } from "./inbox-alert";
 import { BUSINESS_APP_SENDER } from "./hub-sync";
 
@@ -166,7 +166,7 @@ export async function processInbound(
     await opsAlert("guest-request", `The stays of ${hotel.name} could not be read for a WhatsApp message`, err);
     return null;
   });
-  if (stay && (await answerBooked(hotel, chat, stay, message))) return "bot";
+  if (await (stay ? answerBooked(hotel, chat, stay, message) : answerFeedback(hotel, chat, message))) return "bot";
 
   // Only a booked guest's request goes to the manager's WhatsApp; anyone else is marked in the inbox.
   const handOver = (reason: string) =>
