@@ -82,6 +82,9 @@ const BOOKING_WORDS = new Set(
     "book booking books reserve reserving reservation make stay staying spend come coming travel visit arrive arriving arrival checkin start starting get getting have there any anything what what's which about how much price prices rate rates cost costs total per each night nights " +
     "free available availability open vacancy vacancies space room rooms house home villa place hotel property entire whole full all single double date dates option options let let's change move switch take different other another new still sir madam aracuya there's trip here").split(" ")
 );
+/** A time of day, never a date. */
+const CLOCK = /\bat (?:about |around )?\d{1,2}(?:[:.]\d\d)?(?: ?[ap]\.?m\b\.?)?(?![\d/]| ?(?:st|nd|rd|th)\b)|\b(?:(?:around|about|by|from|before|after) )?\d{1,2}(?:[:.]\d\d)? ?[ap]\.?m\b\.?|\b(?:(?:at|around|about|by|before|after) )?(?:noon|midday|midnight)\b/gi;
+export const hasClock = (input: string) => input.search(CLOCK) >= 0;
 /** Only after a check-in: alone they name the other end of the stay. */
 const LEAVING = /\b(?:check(?:ing)?[- ]?out|leav(?:e|ing)|depart(?:ing|ure)?|until|till?|through|ending)\b/g;
 // They say when, but not exactly; next to a date they change it.
@@ -133,14 +136,17 @@ export function readStay(input: string, today: string, asked = false): StayRead 
     .replace(/[–—]/g, "-")
     .replace(/\s+/g, " ")
     .replace(/\bcheck(?:ing)?[- ]in\b/g, "checkin")
-    .replace(/\bat (?:about |around )?\d{1,2}(?:[:.]\d\d)?(?: ?[ap]\.?m\b\.?)?(?![\d/]| ?(?:st|nd|rd|th)\b)|\b\d{1,2}(?:[:.]\d\d)? ?[ap]m\b/g, " ")
+    .replace(CLOCK, " ")
+    .replace(/\b(?:how|what) about\b/g, " ")
     .replace(new RegExp(`\\b(?:family|group|party) of ${N}\\b|\\b${N} ${PEOPLE}|\\b(?:we are|we're) ${N}(?= ?[ .,;!?]*$| ?[,.;] )|\\b(?:just|only) me\\b|\\b(?:me and )?my (?:wife|husband|partner|girlfriend|boyfriend|friend)(?: and (?:i|me))?\\b|\\bcouple\\b`, "g"), " ¤ ");
   const many = readFor(text);
   if (many) text = text.replace(new RegExp(`\\bfor (?:${many}|${NUMBERS[many] ?? many})(?=\\s*$|\\s*[.,!?;]|\\s+[a-z])`), " ¤ ");
   text = text.replace(/\b(?:\d|one|two|three|a|single) (?:bed)?rooms?\b/g, " ¤ ").replace(/\s+/g, " ");
 
   const unknown = (rest: string) => (rest.match(/[\p{L}'-]+/gu) ?? []).some((word) => !BOOKING_WORDS.has(word.replace(/^['-]+|['-]+$/g, "")) && /\p{L}/u.test(word));
-  const clearOf = (rest: string) => !unknown(rest.replace(LEAVING, " ").replace(new RegExp(VAGUE, "g"), " ").replace(/\b(?:\d+(?:st|nd|rd|th)?|weekend)\b/g, " "));
+  // "What is there to do at the weekend?" has only booking words too.
+  const activity = /\bto do\b|\bwhat (?:can|could) (?:i|we|you) do\b/.test(text);
+  const clearOf = (rest: string) => !activity && !unknown(rest.replace(LEAVING, " ").replace(new RegExp(VAGUE, "g"), " ").replace(/\b(?:\d+(?:st|nd|rd|th)?|weekend)\b/g, " "));
   const result = (dates: DatesRead, rest: string, numbers = false): StayRead => ({ dates, clear: clearOf(rest), numbers });
 
   // "In 2 weeks", "a week from Friday" are no length.
@@ -344,8 +350,15 @@ const NOT_A_NAME = new Set(
     "want need like know see tell give send get got come coming arrive arriving stay staying pay paid paying book booking booked reserve cancel change check checking wait waiting let ask asking think thinking " +
     "in to from of on at by end mid early sometime not yes no ok okay yet still later soon now today tonight tomorrow yesterday until till before after next last weekend week month night nights date dates day days for with without about any some one two three four five six seven eight nine ten " +
     "wifi wi-fi internet breakfast lunch dinner food meal meals menu drinks pool beach parking taxi transfer airport pickup shuttle room rooms house price prices cost discount refund photo photos picture pictures location address directions " +
-    "hello hi hey please pls sorry thanks thank sure maybe same moment minute hold name names guest guests people person adults children kids vegetarian vegan").split(" ")
+    "hello hi hey please pls sorry thanks thank sure maybe same moment minute hold name names " +
+    // Remarks and chat words.
+    "brb dunno gimme sec deciding lol omg hmm hm um uh oh wow nah nope yep yeah yup idk btw asap afk ttyl haha much many very so really quite more less worse expensive cheap cheaper costly pricey affordable pay amount total deposit fee fees money card momo " +
+    "sounds looks seems feels free cancellation policy available availability included include offer busy tired hungry driving working talking back again anyway whatever nothing something anything everything nobody someone somebody nevermind help problem issue error correct understood " +
+    "interested interesting amazing awesome depends undecided unsure confused if because but or with than then else other another different same quickly just only also already almost must will've i've i'd we'll we've name names guest guests people person adults children kids vegetarian vegan").split(" ")
 );
+
+// These are surnames too ("Patience Best"): no name only when nothing else is one.
+const HARDLY_A_NAME = new Set("nice lovely best better right wrong good great fine cash new old first second away too cool deal quick perfect beautiful stop bad slow".split(" "));
 
 /** A person's name, or null when the text looks like something else. */
 export function readName(input: string): string | null {
@@ -353,6 +366,7 @@ export function readName(input: string): string | null {
   const name = text.replace(/^(?:my name is|(?:the )?name is|name:|under)\s+/i, "").replace(/^(?:i am|i'm|it's|it is)\s+/i, "").replace(/(?:,? (?:please|pls|thanks|thank you))?[.!,]*$/i, "");
   const said = name.toLowerCase().replace(/[’`]/g, "'").split(" ");
   if (said.some((word) => NOT_A_NAME.has(word.replace(/\.$/, "")))) return null;
+  if (said.every((word) => HARDLY_A_NAME.has(word))) return null;
   // "I'm late" and "Friday" are answers to something else.
   if (/^(?:i am|i['’`]m|it['’`]s|it is) /i.test(text) && !/^\p{Lu}/u.test(name)) return null;
   const when = readStay(name, "2027-01-02");
@@ -369,6 +383,10 @@ export function isQuestion(input: string): boolean {
     /\b(?:do you|is there|are there|can (?:i|we|you)|could (?:i|we|you)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
   );
 }
+
+/** A question that asks for a stay, its price or free days; any other question with a day in it is about something else. */
+export const asksForStay = (input: string) =>
+  !hasClock(input) && !new RegExp(`\\b(?:early|late)\\b(?! (?:in )?${M})`, "i").test(input) && /\b(?:book|booking|reserve|reservation|stay|spend|available|availability|vacancy|vacancies|free|rooms?|space|house|villa|nights?|how much|prices?|rates?|cost)\b|\b(?:how|what) about\b/i.test(input);
 
 /** The parts of a message that can be read on their own: "8 to 10 January, is breakfast included?" */
 export const partsOf = (input: string) =>
@@ -395,7 +413,8 @@ const AROUND_METHOD = new Set(
 
 /** The way to pay when the message says nothing else; only while a payment is being made. */
 export function readMethod(input: string): "momo" | "card" | null {
-  const left = (input.toLowerCase().replace(/[’`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? []).filter((word) => !AROUND_METHOD.has(word)).join(" ");
+  const asked = isQuestion(input) ? /^(?:you|accept|accepted|take|possible|allowed|work|works|does|also|too)$/ : null;
+  const left = (input.toLowerCase().replace(/[’`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? []).filter((word) => !AROUND_METHOD.has(word) && !asked?.test(word)).join(" ");
   if (/^(?:momo|mobile money|ghana(?:ian)? card)$/.test(left)) return "momo";
   return /^(?:(?:visa|master|mastercard|amex|credit|debit|bank|other|another|foreign|international) )?cards?$|^(?:visa|mastercard|amex)$/.test(left) ? "card" : null;
 }

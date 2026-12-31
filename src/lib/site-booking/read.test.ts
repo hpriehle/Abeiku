@@ -130,9 +130,9 @@ describe("dates: worked out, asked back, or not guessed", () => {
 });
 
 it("a name, never a question or a day", () => {
-  for (const name of ["Will Smith", "May Ansah", "Sunday Oliseh", "Grace", "Nii Armah Tagoe", "Kwame", "April"]) expect(readName(name), name).toBe(name);
+  for (const name of ["Will Smith", "May Ansah", "Sunday Oliseh", "Grace", "Nii Armah Tagoe", "Kwame", "April", "Blessing Nice", "Patience Best", "Wisdom Cash", "Lovely Boateng"]) expect(readName(name), name).toBe(name);
   expect([readName("I'm Ama Mensah"), readName("under Kofi Asante please")]).toEqual(["Ama Mensah", "Kofi Asante"]);
-  for (const text of ["do you have wifi", "wifi", "swimming pool", "is there parking", "i'm late", "hold on", "not sure yet", "Friday", "in March", "Friday to Sunday", "next weekend", "how much", "what about breakfast", "my wife"]) expect(readName(text), text).toBeNull();
+  for (const text of ["do you have wifi", "wifi", "swimming pool", "is there parking", "i'm late", "hold on", "not sure yet", "Friday", "in March", "Friday to Sunday", "next weekend", "brb", "too much", "sounds expensive", "free cancellation", "let me think", "what is the price", "lol ok", "very nice", "nice", "dunno", "how much", "what about breakfast", "my wife"]) expect(readName(text), text).toBeNull();
 });
 
 it("questions, and a message in parts", () => {

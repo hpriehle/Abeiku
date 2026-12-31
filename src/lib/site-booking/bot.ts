@@ -5,7 +5,7 @@
 import { interpretSiteMessage } from "@/lib/ai";
 import { getConversation, getHotelRooms, upsertConversation, type Hotel } from "@/lib/db";
 import { addDays, nightsBetween } from "@/lib/bookings/calendar-view";
-import { dayText, greetingName, guestPhone, loadStays, stayDates, TEMPLATES, type GuestStay } from "@/lib/lifecycle/stays";
+import { dayText as dayOf, greetingName, guestPhone, loadStays, stayDates as daysOf, TEMPLATES, type GuestStay } from "@/lib/lifecycle/stays";
 import { opsAlert } from "@/lib/ops/alerts";
 import { recordBookingReport } from "@/lib/partner/booking-report";
 import { reportDeps } from "@/lib/partner/report-deps";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/whatsapp/tracked-client";
 import type { ButtonAction, Conversation, ConversationContext, ConversationStep, WhatsAppMessage } from "@/lib/whatsapp/types";
 import { siteAvailability, siteCancel, siteHold, siteStatus, type HoldReply, type HoldRequest, type PayMethod, type SiteStatus, type Tier } from "./api";
-import { aboutExtras, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, wantsStay, type Dates, type Intent } from "./read";
+import { aboutExtras, asksForStay, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, wantsStay, type Dates, type Intent } from "./read";
 import { B, isDown, money, T } from "./texts";
 
 /** Only a person can take this further. The guest has been told so. */
@@ -99,6 +99,10 @@ const STEPS: Record<Ask, ConversationStep> = {
   ended: "idle",
 };
 
+/** Dates nearly a year away or more carry their year. */
+const withYear = (text: string, first: string, last = first) => (nightsBetween(new Date().toISOString().slice(0, 10), first) > 300 ? `${text} ${last.slice(0, 4)}` : text);
+const dayText = (day: string) => withYear(dayOf(day), day);
+const stayDates = (checkIn: string, checkOut: string) => withYear(daysOf(checkIn, checkOut), checkIn, checkOut);
 const labelOf = (rooms: number) => SITE_ROOMS[rooms - 1];
 const what = (b: { rooms: number; checkIn: string; checkOut: string }) => `${labelOf(b.rooms)}, ${stayDates(b.checkIn, b.checkOut)}`;
 const stayText = ({ booking, rooms }: GuestStay) => `${rooms}, ${stayDates(booking.check_in, booking.check_out)}`;
@@ -298,6 +302,11 @@ async function onText(t: Turn): Promise<Result> {
   const intent = readIntent(text);
   // Before the rest: "I want to pay by card" also asks for the link.
   const method = d.ask === "method" || d.hold ? readMethod(text) : null;
+  // "Can I pay by card?" asks; the link changes on the tap, or on plain words like "card".
+  if (method && isQuestion(text)) {
+    if (!d.hold) return askMethod(t);
+    if (d.hold.method !== method) return say(t, T.otherMethod(method), [button("site_keep", B.keepLink), button(`site_${method}_${choiceOf(d)}`, B[method])]);
+  }
   if (method) return hold(t, method);
   // These mean the same whatever we asked.
   if (intent && ["paid", "cancel", "person", "link"].includes(intent)) return act(t, intent);
@@ -322,7 +331,7 @@ async function onText(t: Turn): Promise<Result> {
   if (d.hold) return onTextWhileHeld(t, intent, change);
   if (t.stay && !d.ask && intent !== "book") {
     const { booking } = t.stay;
-    const other = whole.clear && typeof whole.dates === "object" && whole.dates?.checkOut && (whole.dates.checkIn !== booking.check_in || whole.dates.checkOut !== booking.check_out);
+    const other = whole.clear && whole.numbers && typeof whole.dates === "object" && whole.dates?.checkOut && (whole.dates.checkIn !== booking.check_in || whole.dates.checkOut !== booking.check_out);
     if (change || other) return paidChange(t);
     return intent && intent !== "price" ? act(t, intent) : readWithAI(t);
   }
@@ -388,7 +397,10 @@ function readDetails(t: Turn, text: string, intent: Intent | null): Details {
   const range = !!dates && typeof dates === "object" && !!dates.checkOut;
   // "Are you there today?" has only words of a booking too, but asks for no room.
   const stays = d.ask === "dates" || d.ask === "nights" || numbers || range || /\b(?:rooms?|stay|book(?:ing)?|reserve|come|coming|arriv\w*|check-?in|nights?|house|available|availability|dates?|we-?ekend|weekend)\b/i.test(text);
-  const sure = clear ? stays : wantsStay(text) && !question && numbers && range;
+  const day = typeof dates === "object" ? dates : null;
+  // With the dates known, "we arrive Friday at 6pm" or "8 January" alone says something about them, not other ones.
+  const remark = !!day && !range && (hasClock(text) || (!!d.checkOut && !numbers)) && d.ask !== "dates" && intent !== "change";
+  const sure = clear ? stays && !remark && (!question || asksForStay(text)) : wantsStay(text) && !question && numbers && range;
   const found: Details = {};
 
   if (dates && (sure || (!question && (d.ask === "dates" || wants)))) {
@@ -399,7 +411,8 @@ function readDetails(t: Turn, text: string, intent: Intent | null): Details {
   if (dates && typeof dates === "object") {
     const { unsure, ...days } = dates;
     if (sure && !unsure) found.dates = days;
-    else if (sure || (numbers && ((wants && (range || !question)) || (!question && d.ask === "dates")))) found.unsure = { dates: days };
+    // "Can we come on Friday?", "are you open 5 to 7 March?": may be meant as dates.
+    else if (sure || (question && clear && !hasClock(text) && (range ? numbers : /\bcome\b/i.test(text) && (!d.ask || d.ask === "dates"))) || (numbers && ((wants && (range || !question)) || (!question && d.ask === "dates")))) found.unsure = { dates: days };
   }
 
   const answers = (ask: Ask) => d.ask === ask && !question;
@@ -409,7 +422,7 @@ function readDetails(t: Turn, text: string, intent: Intent | null): Details {
   }
   // "Until the 10th" answers how many nights.
   if (d.ask === "nights" && d.checkIn && !found.dates?.checkOut) {
-    const until = readUntil(text, d.checkIn);
+    const until = question && (hasClock(text) || !/\b(?:until|till?|through|leav\w*|depart\w*|check ?-?out)\b/i.test(text)) ? null : remark ? null : readUntil(text, d.checkIn);
     if (until === "order") return { again: T.datesOrder };
     if (until) found.dates = { checkIn: d.checkIn, checkOut: until };
   }
@@ -425,8 +438,7 @@ async function askMeant(t: Turn, meant: Found): Promise<void> {
   const { checkIn, checkOut } = meant.dates!;
   t.d.ask = "dates";
   t.d.meant = meant;
-  const year = nightsBetween(t.today, checkIn) > 300 ? ` ${(checkOut ?? checkIn).slice(0, 4)}` : "";
-  return say(t, T.datesMean((checkOut ? stayDates(checkIn, checkOut) : dayText(checkIn)) + year), [button(`site_meant_${meantId(meant)}`, B.yes), button("site_dates", B.otherDates)]);
+  return say(t, T.datesMean(checkOut ? stayDates(checkIn, checkOut) : dayText(checkIn)), [button(`site_meant_${meantId(meant)}`, B.yes), button("site_dates", B.otherDates)]);
 }
 
 /** Uses what the message told us, then asks for what is still missing. */
@@ -633,7 +645,15 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
       return advance(t);
 
     case "price":
-      if (d.checkIn || d.hold) return advance(t);
+      if (d.hold) return advance(t);
+      if (d.checkIn && !d.checkOut) t.lead = T.priceNeedsDates;
+      if (d.checkIn && d.checkOut && d.tiers && d.ask && !["option", "ended"].includes(d.ask)) {
+        const fitting = d.tiers.filter((tier) => tier.rooms * GUESTS_PER_ROOM >= (d.guests ?? 1));
+        const chosen = fitting.filter((tier) => tier.rooms === d.rooms);
+        await say(t, T.prices(stayDates(d.checkIn, d.checkOut), chosen.length ? chosen : fitting));
+        return again(t);
+      }
+      if (d.checkIn) return advance(t);
       d.ask = "dates";
       return askDates(t, T.datesForPrice);
 

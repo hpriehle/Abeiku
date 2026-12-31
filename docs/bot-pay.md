@@ -25,7 +25,7 @@ Confirmed" before any payment. "You're booked" also needs `LIFECYCLE_CRON_ENABLE
 
 State is in `conversations.context.site`. Each attempt has one idempotency key, stored with the question how to pay; the same
 details and way to pay use the same key again, so a double tap gets one hold and one link. Other details or `key_used` get a new one.
-Another way to pay (button, or words like "card") replaces the hold and says not to use the old link. 
+Another way to pay (button, or plain words like "card") replaces the hold and says not to use the old link; a question ("can I pay by card?") only gets the choice as buttons. 
 **With a pay link open, nothing the guest types releases the hold.** A clear wish to change or cancel gets a question with two buttons, and only the
 tap on "Cancel them" releases it; other dates the guest named are used after that tap. "I will pay tomorrow" gets the link again with the minutes left.
 Ended holds are remembered (the last 3): their Mobile Money page may still take money, and "I paid" then finds it.
@@ -39,7 +39,7 @@ wants to stay and names the days. Then: exact days are used and shown in the nex
 that leave a choice ("Easter weekend", "a weekend in March", "next Friday", a weekday that doesn't fit its date) get "Which exact dates…?" with the date page.
 
 **A question is answered first**, by the AI from the facts or by handing it to a person, and then the open question is asked again as a second message.
-A question is never a name, a date or a change of a paid stay. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
+A question is never a name or a change of a paid stay, and a day in it counts only when it asks for a stay, a price or free days. Dates about a year away or more show their year. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
 35 minutes, so those look taken: for 40 minutes after that message the bot points to the link in it instead of saying "taken". Asked
@@ -86,6 +86,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 **Dates**
 - What dates would you like to stay? [Pick dates]
 - What dates would you like to stay? We'll show you the price of each option. [Pick dates]
+- The price depends on your dates. *(in front of the question how many nights)*
 - Which exact dates would you like to stay? [Pick dates]
 - Do you mean {Fri 5 to Sun 7 March}? [Yes] [Other dates]
 - Arriving {Fri 8 January}. How many nights would you like to stay?
@@ -102,11 +103,14 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - {dates} is free: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total / Which would you like? [1 Room] [2 Rooms] [Entire House]
 
 **Name, summary, payment**
+- For {Fri 8 to Sun 10 January}: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total *(asked for the price in the middle of a booking; then the open question)*
 - What name should the booking be under?
 - {Entire House, Fri 8 to Sun 10 January}, {2 guests}, for {name}. The total is {GH₵4,000}. Shall we go ahead? [Yes] [Change something] [Cancel]
 - What would you like to change? [Dates] [Guests] [Cancel]
 - How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. [MoMo or Ghana card] [Other card]
 - {Entire House, Fri 8 to Sun 10 January} is held for you for {30} minutes. The amount to pay is {GH₵4,000}. We'll write to you here once the payment arrives. [Pay now]
+- Yes, you can pay with {another card, in US dollars}. We'd send a new link in place of the one you have. Which would you like? [Keep this link] [Other card]
+- Yes, you can pay with {Mobile Money or a Ghana card, in cedis}. *(the same the other way round)* [Keep this link] [MoMo or Ghana card]
 - Please don't use the old payment link. *(in front of the text above, when another way to pay replaces a link)*
 - The price has changed since we last checked: the total is now {GH₵4,200}. *(in front of the text above)*
 

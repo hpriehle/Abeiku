@@ -23,6 +23,7 @@ export const T = {
   nights: (from: string) => `Arriving ${from}. How many nights would you like to stay?`,
   datesExact: "Which exact dates would you like to stay?",
   datesMean: (dates: string) => `Do you mean ${dates}?`,
+  priceNeedsDates: "The price depends on your dates.",
   datesPast: "That day has already passed. What dates would you like to stay?",
   datesOrder: "Checkout has to be after check-in. What dates would you like to stay?",
   datesRefused: "We can take bookings of up to 30 nights, up to 18 months ahead. What other dates would suit you?",
@@ -35,7 +36,8 @@ export const T = {
   tooMany: (n: number) => `Aracuya sleeps up to 6 guests. A person from our team will write to you here about ${n} guests.`,
   tooFew: (guests: number) => `We have no option free for ${people(guests)} on those dates.`,
   options: (dates: string, tiers: Tier[]) =>
-    `${dates} is free:\n${tiers.map((t) => `${t.label}: ${money(t.nightlyGhs)} a night, ${money(t.totalGhs)} in total`).join("\n")}\n\nWhich would you like?`,
+    `${dates} is free:\n${priceLines(tiers)}\n\nWhich would you like?`,
+  prices: (dates: string, tiers: Tier[]) => `For ${dates}:\n${priceLines(tiers)}`,
 
   // Name, summary, payment
   name: "What name should the booking be under?",
@@ -44,6 +46,8 @@ export const T = {
   method: "How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars.",
   pay: (what: string, amount: string, minutes: number) =>
     `${what} is held for you for ${minutes} minute${minutes === 1 ? "" : "s"}. The amount to pay is ${amount}. We'll write to you here once the payment arrives.`,
+  otherMethod: (method: "momo" | "card") =>
+    `Yes, you can pay with ${method === "card" ? "another card, in US dollars" : "Mobile Money or a Ghana card, in cedis"}. We'd send a new link in place of the one you have. Which would you like?`,
   oldLink: "Please don't use the old payment link. ",
   priceChanged: (total: number) => `The price has changed since we last checked: the total is now ${money(total)}. `,
 
@@ -83,6 +87,9 @@ export const T = {
   pageBad: "Please choose a check-in day from today on, and a checkout day after it.",
 };
 
+/** What the options cost, one per line. */
+export const priceLines = (tiers: Tier[]) => tiers.map((t) => `${t.label}: ${money(t.nightlyGhs)} a night, ${money(t.totalGhs)} in total`).join("\n");
+
 /** Button titles (WhatsApp allows 20 characters). */
 export const B = {
   book: "Book a stay",
@@ -101,6 +108,7 @@ export const B = {
   again: "Same dates",
   keep: "Keep my dates",
   release: "Cancel them",
+  keepLink: "Keep this link",
 } as const;
 
 /** Codes that say our side is broken, not the guest's request. */
