@@ -10,7 +10,7 @@ import {
 } from "@/lib/db";
 import { hotelStorage } from "@/lib/hotel-context";
 import { messageStored, recordMessage } from "@/lib/whatsapp/chat-logger";
-import { queueStatus } from "@/lib/whatsapp/hub-sync";
+import { queueMessage, queueStatus, STORED_COLUMNS } from "@/lib/whatsapp/hub-sync";
 import { processInbound, storeEcho, type InboundDeps } from "@/lib/whatsapp/inbound";
 import { lastMessageAt, sendInboxAlert } from "@/lib/whatsapp/inbox-alert";
 import { checkWebhookSignature } from "@/lib/whatsapp/signature";
@@ -74,7 +74,7 @@ async function recordStatus(s: StatusUpdate, hotel: { id: string; slug: string }
   // Statuses can arrive out of order; never downgrade read -> delivered.
   const { data: row } = await supabase
     .from("chat_messages")
-    .select("id, wa_status")
+    .select(`id, wa_status, ${STORED_COLUMNS}`)
     .eq("wa_message_id", s.id)
     .maybeSingle();
   if (!row) return;
@@ -89,6 +89,8 @@ async function recordStatus(s: StatusUpdate, hotel: { id: string; slug: string }
     })
     .eq("id", row.id);
   if (error && error.code !== "PGRST204") console.error("[webhook] status update error:", error.message);
+  // The message first: a script may have stored it without queueing it, and the hub ignores repeats.
+  await queueMessage(hotel.id, row.conversation_id, row);
   await queueStatus(hotel, s.id, s.status, errText);
   if (s.status === "failed") console.warn(`[webhook] message ${s.id} to ${s.recipient_id} failed:`, err);
 }

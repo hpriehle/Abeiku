@@ -29,6 +29,9 @@ export interface StoredMessage {
   created_at: string;
 }
 
+/** The chat_messages columns of a StoredMessage, and its conversation. */
+export const STORED_COLUMNS = "conversation_id, phone, direction, message_type, body, raw_payload, wa_message_id, sender_name, created_at";
+
 /** The hub's "message" event for a chat_messages row; null for what the hub doesn't get. */
 export function messageEvent(row: StoredMessage, site: string, guestName: string | null | undefined) {
   // Reactions are not sent. An id that isn't Meta's (none, or the simulator's) is not a real message.
@@ -86,6 +89,30 @@ export async function queueMessage(hotelId: string, conversationId: string, row:
     const { data } = await supabase.from("conversations").select("guest_name").eq("id", conversationId).maybeSingle();
     const event = messageEvent(row, site, data?.guest_name ?? (row.direction === "inbound" ? row.sender_name : null));
     if (event) await enqueue(hotelId, event);
+  } catch (err) {
+    await notQueued(err);
+  }
+}
+
+/**
+ * Queue the messages stored in the last 15 minutes, for rows that never went through recordMessage
+ * (scripts that insert into chat_messages themselves). The hub ignores the ones it has. Never throws.
+ */
+export async function queueRecentMessages(): Promise<void> {
+  if (!process.env.WHATSAPP_HUB_SYNC_HOTELS) return;
+  try {
+    // shortcut: a row is seen by about three 5-minute runs; if the cron is down longer, only its next status or the backfill script sends it. Mark rows as queued if that happens.
+    const since = new Date(Date.now() - 15 * 60_000).toISOString();
+    const rows = await allRows<StoredMessage & { hotel_id: string; conversation_id: string }>((from, to) =>
+      supabase
+        .from("chat_messages")
+        .select(`hotel_id, ${STORED_COLUMNS}`)
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    for (const row of rows) await queueMessage(row.hotel_id, row.conversation_id, row);
   } catch (err) {
     await notQueued(err);
   }
@@ -163,7 +190,7 @@ export async function backfillHub(slug: string, since: string, send: boolean) {
   const rows = await allRows<StoredMessage & { conversation_id: string; wa_status: string | null; wa_error: string | null }>((from, to) =>
     supabase
       .from("chat_messages")
-      .select("conversation_id, phone, direction, message_type, body, raw_payload, wa_message_id, sender_name, created_at, wa_status, wa_error")
+      .select(`${STORED_COLUMNS}, wa_status, wa_error`)
       .eq("hotel_id", hotel.id)
       .gte("created_at", since)
       .order("created_at", { ascending: true })
