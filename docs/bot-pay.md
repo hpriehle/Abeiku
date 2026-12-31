@@ -41,8 +41,8 @@ that leave a choice ("Easter weekend", "a weekend in March", "next Friday", a we
 **A request for a person comes before everything else** (`wantsPerson()` in `read.ts`): "I want a person", "can someone call me", "manager", at any step. "A person" is never a
 guest count; "1 person" and "one person" are.
 
-**A question changes nothing** (`onTyped()` in `bot.ts`, the one gate in front of every step). A message that reads as a question (`isQuestion()`: a question mark, or a question
-word first, "do u" and "pls is there" included) or asks a price never changes the name, dates, nights, guests, option, way to pay or hold. It gets the certain answer, else a person; then the open question comes again.
+**A question changes nothing** (`onTyped()` in `bot.ts`, the one gate in front of every step). A message that reads as a question (`isQuestion()`: a question mark, a question
+word, or a verb whose subject does not come before it, whatever greeting stands in front) or asks a price never changes the name, dates, nights, guests, option, way to pay or hold. It gets the certain answer, else a person; then the open question comes again.
 - Days in it, with no full dates chosen yet, are shown back ("Do you mean …?") and used, with the guests and option named, only after a Yes. "8 to 10 January for 2. Is breakfast included?" too: the person first, then the dates.
 - With dates chosen, other days or nights get their price from the availability reply, if free ("is one night possible?", "is 15 to 17 January free?"); else a person. The guest changes the stay in plain words ("15 to 17 January") or with "Change something".
 - A price is given only for days and guests we can work out (`readPriceAsk()`): "how much for a week?" or "for Christmas" goes to a person, and a group over 6 gets its own text.
@@ -51,7 +51,8 @@ word first, "do u" and "pls is there" included) or asks a price never changes th
 
 A word like "second", "next" or "after" is a date only beside a day, month, week or holiday (`stayPart()`). Dates about a year away or more show their year.
 
-**A name** is 1 to 4 words, none of them a question word, a common verb or a thing guests ask about (`readName()`). Anything else gets a person and the question for the name again.
+**A name** has 1 to 4 words, none of them a question word, a greeting, a reply, a common verb or a thing guests ask about (`readName()`); anything else gets a person and the question for the name again.
+An obvious one is taken and shown in the summary (`isSureName()`): "my name is …", a part of the WhatsApp profile's name, or two words and more with capitals. Any other ("Kofi", "sea breeze") is asked back first.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
 35 minutes, so those look taken: for 40 minutes after that message the bot points to the link in it instead of saying "taken". Asked
@@ -117,6 +118,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 **Name, summary, payment**
 - For {Fri 8 to Sun 10 January}: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total *(asked for a price, or if other days are possible, in the middle of a booking; then the open question)*
 - What name should the booking be under?
+- Should the booking be under {Kofi}? [Yes] [Another name]
 - {Entire House, Fri 8 to Sun 10 January}, {2 guests}, for {name}. The total is {GH₵4,000}. Shall we go ahead? [Yes] [Change something] [Cancel]
 - What would you like to change? [Dates] [Guests] [Cancel]
 - How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. [MoMo or Ghana card] [Other card]

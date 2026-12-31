@@ -21,7 +21,7 @@ import {
 } from "@/lib/whatsapp/tracked-client";
 import type { ButtonAction, Conversation, ConversationContext, ConversationStep, WhatsAppMessage } from "@/lib/whatsapp/types";
 import { siteAvailability, siteCancel, siteHold, siteStatus, type HoldReply, type HoldRequest, type PayMethod, type SiteStatus, type Tier } from "./api";
-import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readPriceAsk, readRooms, readStay, readUntil, stayPart, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
+import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, isSureName, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readPriceAsk, readRooms, readStay, readUntil, stayPart, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
 import { B, isDown, money, T } from "./texts";
 
 /** Only a person can take this further. The guest has been told so. */
@@ -56,6 +56,8 @@ interface Draft {
   /** The options last read from the site, for these dates. */
   tiers?: Tier[];
   name?: string;
+  /** May be no name: used after their Yes to "Should the booking be under …?". */
+  meantName?: string;
   /** One key per attempt, plus the way to pay: `of` is what it was made for, another choice gets another key. */
   attempt?: { key: string; of: string };
   /** The unpaid hold with a live pay link. */
@@ -293,6 +295,11 @@ async function onButton(t: Turn, id: string): Promise<Result> {
       return newGuests(t);
     case "meant":
       return d.meant?.dates && rest.join("_") === meantId(d.meant) ? take(t, d.meant) : again(t);
+    case "name":
+      if (d.ask !== "name") return again(t);
+      if (rest[0] && rest.join("_") === d.meantName) return useName(t, d.meantName);
+      if (!rest[0]) d.meantName = undefined;
+      return advance(t);
     case "keep":
       return d.hold ? sendLink(t) : again(t);
     case "release":
@@ -417,11 +424,14 @@ async function onText(t: Turn): Promise<Result> {
   // These mean the same whatever we asked.
   if (intent && ["paid", "cancel", "link"].includes(intent)) return act(t, intent);
 
+  if (d.ask === "name" && d.meantName && intent === "yes") return useName(t, d.meantName);
+  if (d.ask === "name" && intent === "no") d.meantName = undefined;
   if (d.ask === "name" && !intent) {
     const name = readName(text);
+    // The same once more is a yes.
+    if (name && (name === d.meantName || isSureName(text, name, t.conversation.guest_name ?? undefined))) return useName(t, name);
     if (name) {
-      d.name = name;
-      await funnel(t, "guest_info");
+      d.meantName = name;
       return advance(t);
     }
   }
@@ -455,6 +465,12 @@ async function onText(t: Turn): Promise<Result> {
   if (d.ask === "method" && (intent === "momo" || intent === "card" || /\bcard\b/i.test(text))) return askMethod(t);
   if (intent) return act(t, intent);
   return readWithAI(t);
+}
+
+async function useName(t: Turn, name: string): Promise<Result> {
+  Object.assign(t.d, { name, meantName: undefined } satisfies Draft);
+  await funnel(t, "guest_info");
+  return advance(t);
 }
 
 /** With a stay held or paid, nothing typed changes it. Answers nothing when there is no such stay. */
@@ -676,6 +692,7 @@ async function advance(t: Turn): Promise<Result> {
 
   if (!d.name) {
     d.ask = "name";
+    if (d.meantName) return say(t, lead + T.nameMean(d.meantName), [button(`site_name_${d.meantName}`, B.yes), button("site_name", B.otherName)]);
     return say(t, lead + T.name);
   }
 

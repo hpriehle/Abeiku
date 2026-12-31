@@ -41,6 +41,7 @@ export const T = {
 
   // Name, summary, payment
   name: "What name should the booking be under?",
+  nameMean: (name: string) => `Should the booking be under ${name}?`,
   summary: (what: string, guests: number, name: string, total: number) => `${what}, ${people(guests)}, for ${name}. The total is ${money(total)}. Shall we go ahead?`,
   change: "What would you like to change?",
   method: "How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars.",
@@ -99,6 +100,7 @@ export const B = {
   pickDates: "Pick dates",
   otherDates: "Other dates",
   yes: "Yes",
+  otherName: "Another name",
   change: "Change something",
   cancel: "Cancel",
   dates: "Dates",

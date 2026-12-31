@@ -593,6 +593,7 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     const toPerson = [
       "do u allow smoking", "do dogs allowed", "do u accept bitcoin", "do men cook", "do dogs bother anyone", "u have parking", "u allow dogs", "pls do u have a generator", "plz is there a fan", "does it rain", "can u cook for us", "r u near the beach", "dont u have a pool", "wat time is lunch", "du you have towels", "possible to smoke inside",
       "what does a week cost?", "how much for christmas?", "how much next month?", "what does a month cost", "price for christmas", "do you have a cot for 1 child?", "is the 2nd bed big?", "Kofi?", "are 3 people too many", "could it be under another name?", "is 5 ok?", "Entire house?",
+      "hi there can it be 4 people", "boss can it be 4 people", "and 4 people can stay", "4 people can stay", "dear is it ok to cancel", "chale can we be 3 people", "my friend are 4 people ok", "gud morning do 4 people fit", "good day 4 people ok", "morning u have 2 rooms", "Kwame can it be 2 rooms", "oga can 4 people fit", "good day sir will 4 people be ok", "so 4 people can come", "4 people will it be a problem", "do 4 people pay more",
     ];
     for (const text of toPerson) {
       const { out, needs } = await ask(text);
@@ -603,6 +604,7 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     }
     // With an answer of their own: the price, the way to pay, the buttons.
     const answered = [
+      ...["", "good day ", "evening ", "morning ", "gud morning ", "my friend ", "boss ", "dear ", "abeg ", "chale ", "hi there ", "helo ", "Good morning my brother ", "ei massa "].map((front) => `${front}is one night possible`), "one night is it possible", "one night possible", "one night can?", "good day can we do 3 nights", "boss will 15 to 17 January be free", "good evening 15 to 17 January available",
       "is one night possible?", "can we do 3 nights?", "is 15 to 17 January free?", "how much for 15 to 17 January?", "can we be 4 people 8 to 10 January?", "can I book 2 rooms for 15 to 17 January for 3 people?", "can we stay until the 12th?", "We'd like 15 to 17 January for 4. Is breakfast included?", "can I change my dates?", "can we change to 15 to 17 January?",
       "can I cancel my booking?", "can you cancel?", "can I pay by card?", "can I pay with momo?", "how do I pay?", "how much is it?", "how much for 3 nights?", "price for 3 nights", "can I book a room?", "can I see photos of the rooms?", "is 8 January 2026 free?", "yes?", "no?", "3?",
     ];
@@ -639,7 +641,30 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
   it("a name only when it looks like one", async () => {
     for (const text of ["8 to 10 January", "2", "entire house"]) await say(text);
     for (const text of ["dogs allowed", "men cook here", "u allow smoking", "Ama Kofi Yaw Esi Abena"]) expect((await ask(text)).out, text).toEqual([PERSON, "What name should the booking be under?"]);
+    const none = ["Good morning dear", "Noted boss", "Received", "Continue", "Proceed", "God bless", "Boss", "Dear", "Madam please", "Hot water", "Air conditioning", "Sea view", "Mosquito nets", "Extra bed", "Baby cot", "Quiet place", "Generator power", "Electricity stable", "Hot Water", "Merry Christmas", "Happy New Year", "Hot Tub", "Air Condition", "Well done"];
+    for (const text of none) expect((await ask(text)).out, text).toEqual([PERSON, "What name should the booking be under?"]);
+    expect(draft().name).toBeUndefined();
     expect(await say("Will Smith")).toContain("for Will Smith.");
+  });
+  it("a name we can't be sure of is asked back", async () => {
+    for (const text of ["8 to 10 January", "2", "entire house"]) await say(text);
+    const back = (name: string) => `Should the booking be under ${name}? [Yes|Another name]`;
+    expect(await say("sunset lounge")).toBe(back("sunset lounge"));
+    const old = meta.sent.at(-1)!;
+    expect((await ask("do u allow smoking")).out).toEqual([PERSON, back("sunset lounge")]);
+    expect(await tap("Another name")).toBe("What name should the booking be under?");
+    expect(await say("kofi")).toBe(back("kofi"));
+    expect(await say("no")).toBe("What name should the booking be under?");
+    expect(await say("Kofi")).toBe(back("Kofi"));
+    // The button of another name agrees to nothing.
+    meta.sent.push(old);
+    expect(await tap("Yes")).toBe(back("Kofi"));
+    expect(draft().name).toBeUndefined();
+    expect(await say("yes")).toContain("for Kofi. The total is");
+  });
+  it.each(["Ama", "ama mensah", "Patience Best", "my name is kofi", "Akosua Owusu-Ansah"])("%s: taken at once", async (text) => {
+    for (const before of ["8 to 10 January", "2", "entire house"]) await say(before);
+    expect(await say(text)).toMatch(/The total is GH₵4,000\. Shall we go ahead\?/);
   });
   it("how to pay is known: said, then the step again", async () => {
     for (const text of ["book", "8 to 10 January", "2", "entire house", "Ama Mensah"]) {

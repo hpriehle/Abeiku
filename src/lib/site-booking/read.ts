@@ -80,7 +80,7 @@ const BOOKING_WORDS = new Set(
   ("hi hello hey good morning afternoon evening day days u please pls plz kindly thanks thank you ok okay yes yeah no sure great perfect so just actually instead rather now then also and with i i'm i'd i'll i've we we're we'd we'll us me my our a an the it it's this that these those " +
     "is are be been do does did can could may might should would will want wants wanna need needs like love prefer look looking hoping planning thinking wondering if possible maybe probably perhaps for to at from on of in by or " +
     "book booking books reserve reserving reservation make stay staying spend come coming travel visit arrive arriving arrival checkin start starting get getting have there any anything what what's which about how much price prices rate rates cost costs total per each night nights " +
-    "free available availability open vacancy vacancies space room rooms house home villa place hotel property entire whole full all single double date dates option options let let's change move switch take different other another new still sir madam aracuya there's trip here").split(" ")
+    "free available availability open vacancy vacancies space room rooms house home villa place hotel property entire whole full all single double date dates option options let let's change move switch take different other another new still sir madam boss dear abeg chale aracuya there's trip here").split(" ")
 );
 /** A time of day, never a date. */
 const CLOCK = /\bat (?:about |around )?\d{1,2}(?:[:.]\d\d)?(?: ?[ap]\.?m\b\.?)?(?![\d/]| ?(?:st|nd|rd|th)\b)|\b(?:(?:around|about|by|from|before|after) )?\d{1,2}(?:[:.]\d\d)? ?[ap]\.?m\b\.?|\b(?:(?:at|around|about|by|before|after) )?(?:noon|midday|midnight)\b/gi;
@@ -356,6 +356,8 @@ const NOT_A_NAME = new Set(
     "wifi wi-fi internet breakfast lunch dinner food meal meals menu drinks pool beach parking taxi transfer airport pickup shuttle room rooms house price prices cost discount refund photo photos picture pictures location address directions " +
     "hello hi hey please pls sorry thanks thank sure maybe same moment minute hold name names " +
     "u ur r allow allows allowed accept accepts accepted bother bothers smoke smoking cooking swimming bring bringing use using work works rain eat eating drink drinking sleep sleeping speak happen happens possible dog dogs cat cats pet pets men women " +
+    // Greetings, forms of address and replies.
+    "morning afternoon evening dear boss sir madam bro chale abeg helo noted received continue proceed proceeding welcome greetings conditioning cot cots nets generator electricity towel towels balcony " +
     // Remarks and chat words.
     "brb dunno gimme sec deciding lol omg hmm hm um uh oh wow nah nope yep yeah yup idk btw asap afk ttyl haha much many very so really quite more less worse expensive cheap cheaper costly pricey affordable pay amount total deposit fee fees money card momo " +
     "sounds looks seems feels free cancellation policy available availability included include offer busy tired hungry driving working talking back again anyway whatever nothing something anything everything nobody someone somebody nevermind help problem issue error correct understood " +
@@ -363,7 +365,7 @@ const NOT_A_NAME = new Set(
 );
 
 // These are surnames too ("Patience Best"): no name only when nothing else is one.
-const HARDLY_A_NAME = new Set("nice lovely best better right wrong good great fine cash new old first second away too cool deal quick perfect beautiful stop bad slow".split(" "));
+const HARDLY_A_NAME = new Set("nice lovely best better right wrong good great fine cash new old first second away too cool deal quick perfect beautiful stop bad slow god bless hot cold warm water sea ocean view air extra baby bed beds quiet place power light lights stable mosquito net fan friend day big small happy merry christmas year job done well tub condition".split(" "));
 
 /** A person's name, or null when the text looks like something else. */
 export function readName(input: string): string | null {
@@ -381,11 +383,66 @@ export function readName(input: string): string | null {
   return name.length >= 2 && name.length <= 80 && /^[\p{L}\p{M}'’.\- ]+$/u.test(name) && said.length <= 4 ? name : null;
 }
 
+/**
+ * A name nobody would doubt: given as one ("my name is …"), part of the WhatsApp profile's name, or two words and more
+ * that each start with a capital. Any other ("Kofi", "sea breeze") is asked back before it is used.
+ */
+export function isSureName(input: string, name: string, profile = ""): boolean {
+  const words = (text: string) => text.toLowerCase().split(/\s+/).filter((word) => word.length > 2);
+  return /^\W*(?:my name is|(?:the )?name is|name:|under)\s/i.test(input) || words(name).some((word) => words(profile).includes(word)) || /^\p{Lu}[\p{Ll}'’-][\p{L}'’-]*(?: \p{Lu}[\p{L}'’.-]*)+$/u.test(name) && name !== name.toUpperCase();
+}
+
 const LEAD_IN = "(?:(?:hi|hello|hey|please|pls|ok|okay|yes|yeah|no|plz|kindly|sir|madam|and|but|so|also|then|well|oh|thanks|thank you|great|cool|sorry|excuse me|actually|btw|by the way|good (?:morning|afternoon|evening))\\W+)*";
 // "May 5 to 7" is a date.
 const ASKS = new RegExp(
   `^\\W*${LEAD_IN}(?:(?:u|ur|r|du|cn|wat|wats|wen|hw|possible|y(?= (?:is|are|r|do|does|no|not|can|cant|u)\\b)|can|could|do|does|did|is|are|am|was|were|have|has|what|whats|when|which|who|whos|whose|how|hows|where|wheres|why|if|will|would|shall|any|should|must|may(?!\\W*(?:\\d|$|(?:or|to|for|until|till|and|please)\\b)))\\b(?! (?:be |is )?fine\\b)|(?:isn|aren|don|doesn|didn|won|can|wouldn|couldn|shouldn|haven|hasn)'?t (?:i|we|you|u|they|it|he|she|there|the|this|that)\\b)`
 );
+
+const set = (words: string) => new Set(words.split(" "));
+const ASK_WORDS = set("what whats what's wat wats how hw hows how's when wen where wheres where's why who which whose if does did cn possible possibly allowed permitted acceptable available");
+const VERBS = set("is are am was were can could will would shall should must may might do have has had r isn't isnt aren't arent don't dont can't cant won't wont couldn't couldnt wouldn't wouldnt haven't havent");
+const PRONOUNS = set("i we you u it they he she this that there");
+const COUNTS = set(NUMBERS.join(" "));
+const isCount = (word: string) => /^\d/.test(word) || COUNTS.has(word);
+/** "The name is", "arrival is", "payment has been made": what follows is told, not asked. */
+const TOLD = set("name arrival check-in checkin check-out checkout departure date dates total number family group party payment money transaction transfer");
+const PEOPLE_WORDS = set("guests people persons adults kids children us both all wife husband partner friend friends sister brother mother father parents");
+const BETWEEN = set("also both all still just now then only really actually already");
+
+/**
+ * Asks in the middle of a sentence, whatever stands in front: "good day is one night possible", "boss can it be 4", "and 4 people can stay".
+ * A verb asks when its subject does not come before it. Taking a statement for a question costs the guest a tap, the reverse changes a booking.
+ */
+function asksInside(input: string): boolean {
+  const words = input.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) ?? [];
+  return words.some((word, i) => {
+    const next = words[i + 1] ?? "";
+    let at = i - 1;
+    while (at > 0 && BETWEEN.has(words[at])) at--;
+    const before = words[at] ?? "";
+    if (ASK_WORDS.has(word)) return before !== "as";
+    if (i === words.length - 1) return (word === "free" && i > 0) || (/^(?:ok|okay|alright)$/.test(word) && (isCount(before) || /^(?:nights?|rooms?|house|weeks?)$/.test(before) || PEOPLE_WORDS.has(before)));
+    if (word === "any") return /^(?:rooms?|space|chance|discount|way)$/.test(next);
+    if (/^(?:you|u)$/.test(word)) return /^(?:have|get|got|allow|accept|take|offer|provide|serve)$/.test(next) && !/^(?:thanks?|when|if)$/.test(before);
+    // ASKS reads the first word.
+    if (i === 0 || !VERBS.has(word)) return false;
+    // "8 to 10 May we are 4"
+    if (word === "may" && (/^\d/.test(before) || /^(?:of|in|early|mid|late|to)$/.test(before) || !(PRONOUNS.has(next) || isCount(next) || /^(?:my|our|the)$/.test(next)))) return false;
+    // "Hi there can it be 4": "there" is no subject.
+    if (PRONOUNS.has(before) && !(before === "there" && /^(?:hi+|hey+|hell?o|morning|afternoon|evening|day)$/.test(words[at - 1] ?? "")) && !(before === "u" && /^(?:thank|thanks)$/.test(words[at - 1] ?? ""))) return false;
+    if (TOLD.has(before)) return false;
+    if (/^(?:have|has|had|don't|dont|can't|cant|won't|wont|isn't|isnt|aren't|arent|couldn't|couldnt|wouldn't|wouldnt|haven't|havent)$/.test(word)) return PRONOUNS.has(next);
+    if (word === "do") return !/^(?:let's|lets|to|will|can|could|please|pls|just|not)$/.test(before);
+    // "Two is fine", "8 to 10 January would be great", "my wife is coming"
+    if (/^(?:be )?(?:fine|good|great|perfect|ok|okay|best|better|enough|correct|right|\p{L}+ing)\b/u.test(words.slice(i + 1, i + 3).join(" "))) return false;
+    // "2 people will stay", "guests are 2"; but "people can stay" and "my friend are 4 people ok".
+    if (/^(?:will|would|are|were)$/.test(word) && (PEOPLE_WORDS.has(before) || isCount(before))) {
+      const bareCount = /^(?:guests|people|persons)$/.test(before) && !isCount(words[at - 1] ?? "");
+      return !bareCount && (PRONOUNS.has(next) || isCount(next) || /^(?:the|a|an|any|my|our)$/.test(next));
+    }
+    return true;
+  });
+}
 
 /** Asks something, with or without a question mark. */
 export function isQuestion(input: string): boolean {
@@ -393,7 +450,7 @@ export function isQuestion(input: string): boolean {
   return (
     /[?？]/.test(text) ||
     // "Will Smith" is a name.
-    partsOf(input.replace(/[’`]/g, "'").trim()).some((part) => ASKS.test(part.toLowerCase()) && !/^(?:Will|May)(?: \p{Lu}[\p{Ll}'-]+){1,3}\W*$/u.test(part)) ||
+    partsOf(input.replace(/[’`]/g, "'").trim()).some((part) => (ASKS.test(part.toLowerCase()) || asksInside(part)) && !/^(?=.*\b(?:Will|May)\b)(?!.*\b(?:Is|Are|Can|Could|Do|Does|It|You|We|I)\b)\p{Lu}[\p{Ll}'-]+(?: \p{Lu}[\p{Ll}'-]+){1,3}\W*$/u.test(part)) ||
     /\b(?:(?:do|are|r) (?:you|u)|is there|are there|can (?:i|we|you|u)|could (?:i|we|you|u)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
   );
 }
@@ -478,7 +535,7 @@ export function wantsPerson(input: string): boolean {
   });
 }
 
-const POLITE = "hi hello hey please pls kindly ok okay yes sorry actually so then and just now today thanks thank you i i'd we we'd me us my our the a an this that it is can could would may do how what want like need to for possible";
+const POLITE = "boss dear sir madam abeg chale there good morning afternoon evening hi hello hey please pls kindly ok okay yes sorry actually so then and just now today thanks thank you i i'd we we'd me us my our the a an this that it is can could would may do how what want like need to for possible";
 const only = (words: string) => {
   const known = new Set(`${POLITE} ${words}`.split(" "));
   return (text: string) => (text.match(/[\p{L}\p{N}'-]+/gu) ?? []).every((word) => known.has(word));
@@ -536,7 +593,7 @@ function intentOf(input: string): Intent | null {
   const extras = aboutExtras(text);
   if (!negated && !question && !extras && /\b(?:paid|payed)\b|\bpayment (?:is |was |has been )?(?:done|made|sent|complete|completed|successful|gone through)\b|\bi(?:'ve| have)? (?:just |already )?(?:sent|transferred|made) (?:the |my )?(?:money|payment)\b/.test(text)) return "paid";
   // A question about cancelling ("is there a fee to cancel") asks for nothing to be cancelled.
-  if (!negated && !extras && !/polic|refund|\bfree\b|\bfees?\b|charge|cost|penalt/.test(text) && /\bcancel\b/.test(text) && (!question || /\b(?:can|could|would|will) (?:i|we|you) (?:please |just )?cancel\b|\b(?:want|like|need) to cancel\b/.test(text))) return "cancel";
+  if (!negated && !extras && !/polic|refund|\bfree\b|\bfees?\b|charge|cost|penalt/.test(text) && /\bcancel\b/.test(text) && (!(question || isQuestion(input)) || /\b(?:can|could|would|will) (?:i|we|you) (?:please |just )?cancel\b|\b(?:want|like|need) to cancel\b/.test(text))) return "cancel";
   if (/^(?:never ?mind|forget it|stop)\W*$/.test(text)) return "cancel";
   const MINE = "(?:(?:my|the|our|it|this|these|those|to|a|an|another|other|different|new|booking|stay|reservation|number|of) )*";
   if (
