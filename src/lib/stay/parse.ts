@@ -76,31 +76,48 @@ export function arrivalTime(t: Time): string | null {
   return half ? clockText(inDay(t.hour, half), t.minute) : null;
 }
 
-// These only choose who hears a message and whether its words are kept as well; nothing is read out of it.
+// These only choose how a message is answered; nothing is read out of it.
 const DIET = /allerg|intoleran|vegan|veget|halal|kosher|c(o?e)liac|diabet|gluten|\bdiet|(n't|nt|not|never) eat\b/;
 const LIMITING = /\b(no|not|none|never|without|avoid|except)\b|n't\b|\b(cant|dont|wont|doesnt)\b/;
 const WIFI = /\b(wi-?fi|wi fi|internet|wlan)\b/;
-const WIFI_ASK = /\?|\b(password|pass|code|details|login|what|what's|whats|need|how|can|could|please)\b|^\W*\S+\W*$/;
-const WIFI_TROUBLE = /\b(slow|down|broken|problems?|issues?|weak|bad|stopped|off|lost|fix|help|again|wrong)\b/;
+const WIFI_ASK = /\?|\b(password|pass|code|details|login|what|what's|whats|need|how|can|could|please)\b/;
+const WIFI_TROUBLE =
+  /\b(slow|down|broken|problems?|issues?|weak|bad|stopped|off|lost|fix|help|again|wrong)\b|(\bnot|n't|\b(cant|dont|wont|doesnt|isnt)) (\w+ )?(work|connect|get|access)|\bno (wi-?fi|wi fi|internet|signal|connection)\b/;
 const MEAL = /\b(breakfasts?|lunch|dinner|supper|menu|meals?|food|hungry|eat|drinks?)\b/;
 const ASKS = /\?|^(what('?s)?|which|when|where|how) (?!i\b|we\b)|^(can|could|may) (i|we|you)\b|^(do|does|is|are) (you|there|the|it)\b/;
+const OPENS = /^(what|what's|whats|which|when|where|who|why|how|can|could|may|will|would|should|do|does|did|is|are)(?!['\w])/;
 const AROUND_QUESTION = new RegExp(`^(?:(?:${GREETING}|${POLITE})[\\s,.!]+)+|[\\s,.!]+${POLITE}[\\s.!]*$`, "g");
+
+// Nothing but the question, word for word: these are answered without keeping the message.
+const ASK_FOR = "(?:(?:can|could|may) (?:i|we|you) (?:please )?(?:have|get|see|give (?:me|us)|send (?:me|us)|tell (?:me|us)|share)|do you have|is there|(?:i|we) need|what's|whats|what is)";
+const WIFI_NAME = "(?:the |your )?(?:wi-?fi|wi fi|internet|wlan)";
+const WIFI_THING = `(?:${WIFI_NAME}(?: (?:password|pass|code|details|login))?|(?:the |your |a )?(?:password|code) (?:for|to|of) ${WIFI_NAME})`;
+const MEAL_NAME = "(?:breakfast|lunch|dinner|supper)";
+const MENU_THING = `(?:the |your |a )?(?:${MEAL_NAME} )?menu`;
+const whole = (question: string) => new RegExp(`^(?:(?:${GREETING}|${POLITE}) )*(?:${question})(?: ${POLITE})*$`);
+const WIFI_ONLY = whole(`(?:(?:${ASK_FOR}|how (?:do|can) (?:i|we) (?:get|use|access|connect to)) )?${WIFI_THING}`);
+const MENU_ONLY = whole(`(?:(?:${ASK_FOR}|what's on|whats on|what is on) )?${MENU_THING}|(?:what's|whats|what is) for ${MEAL_NAME}|what do you (?:have|serve)(?: for ${MEAL_NAME}| to eat)?`);
 
 export interface Question {
   about: "wifi" | "menu" | "meal" | "other";
-  /** One question and nothing else, so there is nothing to keep. */
-  alone: boolean;
+  /** The whole message is a wifi or menu question we know word for word, so there is nothing to keep. */
+  only: boolean;
+  /** It starts as a question: a person answers it. Its words are still kept, more may follow. */
+  opens: boolean;
 }
 
 /** A question to us, or null. */
 export function question(text: string): Question | null {
+  const bare = plain(text).replace(/\s*\?+\s*$/, "").replace(/\?/g, " ").replace(/\s+/g, " ").trim();
+  if (WIFI_ONLY.test(bare)) return { about: "wifi", only: true, opens: true };
+  if (MENU_ONLY.test(bare)) return { about: "menu", only: true, opens: true };
   const s = text.toLowerCase().replace(/[’‘`]/g, "'").trim().replace(AROUND_QUESTION, "").trim();
   if (bareTime(s.replace(/\?/g, ""))) return null; // "8am?"
-  const alone = !LIMITING.test(s) && !DIET.test(s) && !/[.,;!?\n][\s\S]*[\p{L}\p{N}]/u.test(s);
-  if (WIFI.test(s)) return { about: WIFI_ASK.test(s) && !WIFI_TROUBLE.test(s) && !LIMITING.test(s) ? "wifi" : "other", alone };
+  const opens = OPENS.test(s) && !LIMITING.test(s) && !DIET.test(s) && !/[.,;!?\n][\s\S]*[\p{L}\p{N}]/u.test(s);
+  if (WIFI.test(s)) return { about: WIFI_ASK.test(s) && !WIFI_TROUBLE.test(s) ? "wifi" : "other", only: false, opens };
   if (!ASKS.test(s)) return null;
-  if (!MEAL.test(s)) return s.includes("?") ? { about: "other", alone } : null;
-  return { about: /\b(menu|what|what's|whats|which)\b/.test(s) && !/\btime\b/.test(s) ? "menu" : "meal", alone };
+  if (!MEAL.test(s)) return s.includes("?") ? { about: "other", only: false, opens } : null;
+  return { about: /\b(menu|what|what's|whats|which)\b/.test(s) && !/\btime\b/.test(s) ? "menu" : "meal", only: false, opens };
 }
 
 /** Names a diet or an allergy: kept with the stay whatever we asked. */

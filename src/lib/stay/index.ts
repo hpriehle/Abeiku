@@ -173,10 +173,16 @@ export async function handleStayMessage(hotel: Hotel, phone: string, message: Wh
   // 2. A question to us.
   const q = question(text);
   const answer = q?.about === "wifi" ? wifiText(hotel, b, today) : q?.about === "menu" ? menuText(hotel) : null;
-  if (q?.alone || (q && !about && !namesDiet(text))) {
+  if (q?.only || (q && !about && !namesDiet(text))) {
     if (answer) await send(answer);
-    if (answer && q.alone) return { status: "handled" };
+    if (answer && q.only) return { status: "handled" };
     return !about && q.about === "other" && !/wi-?\s?fi|internet|wlan/i.test(text) ? none : { status: "needs_person", request: request(`Asks: ${quoted}`) };
+  }
+
+  // Any other question goes to a person; its words are kept too, as it may say more than it asks.
+  if (q?.opens && (q.about === "meal" || q.about === "other") && about) {
+    if (about !== "arrival") await keepWords(hotel, b, text);
+    return { status: "needs_person", request: request(`Asks: ${quoted}`) };
   }
 
   // 3. Anything else is not interpreted: their words are kept, a person reads them, and they get an answer.

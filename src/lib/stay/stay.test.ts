@@ -178,15 +178,63 @@ describe("arrival time", () => {
 });
 
 describe("questions to us", () => {
-  it.each(["What's the wifi password?", "Hi Dan, what is the wifi password? Thanks", "What is on the menu?", "Can we have dinner at 7", "What time is breakfast?", "Is the pool open?", "Can we check out at 2pm?"])(
-    "without an answer in the settings: a person, nothing kept (%s)",
-    async (text) => {
-      asked("breakfast");
-      expect(await say(text)).toEqual({ status: "needs_person", request: { guest: "Ama Mensah", room: "Entire House", text: `Asks: "${text}"` } });
-      expect(row().dietary_needs).toBeNull();
-      expect(meta.sent).toEqual([]); // the caller says that a person will answer
-    },
-  );
+  const ONLY_WIFI = ["What's the wifi password?", "Hi Dan, what is the wifi password? Thanks", "wifi password please", "wifi?", "Good evening, can I get the wifi password please?", "How do I connect to the Wi-Fi?", "Password for the wifi?"];
+  const ONLY_MENU = ["What is on the menu?", "Hello, can we see the menu please", "What do you have for lunch?"];
+  const WIFI = { ...HOTEL, wifi_password: "sea-breeze" };
+
+  it.each([...ONLY_WIFI, ...ONLY_MENU])("nothing but a wifi or menu question, no answer in the settings: a person, nothing kept (%s)", async (text) => {
+    asked("breakfast");
+    expect(await say(text)).toEqual({ status: "needs_person", request: { guest: "Ama Mensah", room: "Entire House", text: `Asks: "${text}"` } });
+    expect(row().dietary_needs).toBeNull();
+    expect(meta.sent).toEqual([]); // the caller says that a person will answer
+  });
+
+  it.each(ONLY_WIFI)("nothing but the wifi question: only the password (%s)", async (text) => {
+    asked("breakfast");
+    expect(await say(text, WIFI)).toEqual({ status: "handled" });
+    expect(row().dietary_needs).toBeNull();
+    expect(answers()).toEqual(["The wifi password is sea-breeze"]);
+  });
+
+  const MORE_THAN_WIFI = [
+    "kiwi makes me sick can I get the wifi password", "Shellfish gives me hives how do I get the wifi password", "8am wifi password please", "8am and the wifi password please",
+    "can I get the wifi password kiwi makes me sick", "wifi password please kiwi makes me sick", "Hi Dan what's the wifi password and shellfish gives me hives", "wifi password? kiwi makes me sick", "8am, no nuts. Wifi password?", "wifi password 🥜",
+  ];
+  it.each(MORE_THAN_WIFI)("more than the wifi question: kept, with and without a password (%s)", async (text) => {
+    for (const hotel of [WIFI, HOTEL]) {
+      asked("breakfast", { check_out: "2027-01-11" });
+      expect(await say(text, hotel)).toMatchObject({ status: "needs_person", request: { text: `Wrote: "${text}"` } });
+      expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: text });
+      expect(answers()).toEqual([...(hotel === WIFI ? ["The wifi password is sea-breeze"] : []), `${NOTED} ${ASK}`]);
+    }
+  });
+
+  it("more than the menu question: kept, next to the menu", async () => {
+    asked("breakfast");
+    const hotel = { ...HOTEL, room_service_menu: [{ category: "Lunch", items: [{ name: "Jollof", price: 40 }] }] };
+    expect(await say("kiwi makes me sick what is on the menu", hotel)).toMatchObject({ status: "needs_person", request: { text: `Wrote: "kiwi makes me sick what is on the menu"` } });
+    await say("what is on the menu kiwi makes me sick", hotel);
+    expect(row().dietary_needs).toBe("kiwi makes me sick what is on the menu; what is on the menu kiwi makes me sick");
+  });
+
+  it("with nothing asked, more than the wifi question still reaches a person", async () => {
+    asked("checkout");
+    expect(await say("kiwi makes me sick can I get the wifi password", WIFI)).toMatchObject({ status: "needs_person", request: { text: `Asks: "kiwi makes me sick can I get the wifi password"` } });
+  });
+
+  it.each(["Can we have dinner at 7", "What time is breakfast?", "Is the pool open?", "Can we check out at 2pm?", "Can we have dinner at 7 kiwi makes me sick"])("any other question: a person answers, its words are kept (%s)", async (text) => {
+    asked("breakfast");
+    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: `Asks: "${text}"` } });
+    expect(row().dietary_needs).toBe(text);
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("a question at the end of something else: kept and answered", async () => {
+    asked("breakfast");
+    expect(await say("kiwi makes me sick is the pool open?")).toMatchObject({ request: { text: `Wrote: "kiwi makes me sick is the pool open?"` } });
+    expect(row().dietary_needs).toBe("kiwi makes me sick is the pool open?");
+    expect(answers()).toEqual([`${NOTED} ${ASK}`]);
+  });
 
   it("known: answered, but the password only from arrival day", async () => {
     asked("breakfast");
