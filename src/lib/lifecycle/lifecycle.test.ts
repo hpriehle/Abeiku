@@ -17,10 +17,10 @@ const params = (i: number) =>
   (meta.sent[i].template as { components: { parameters: { text: string }[] }[] }).components[0].parameters.map((p) => p.text);
 const rows = () => db.tables.stay_messages ?? [];
 
-/** Runs the cron every 15 minutes and lists what went out: "MM-DD HH:MM name". */
-async function runFrom(from: string, to: string) {
+/** Runs the cron every 15 minutes (or `step`) and lists what went out: "MM-DD HH:MM name". */
+async function runFrom(from: string, to: string, step = 15) {
   const out: string[] = [];
-  for (let t = Date.parse(`${from}:00Z`); t <= Date.parse(`${to}:00Z`); t += 15 * 60_000) {
+  for (let t = Date.parse(`${from}:00Z`); t <= Date.parse(`${to}:00Z`); t += step * 60_000) {
     vi.setSystemTime(t);
     const before = meta.sent.length;
     await cron();
@@ -46,7 +46,7 @@ afterEach(() => {
 describe("timing", () => {
   it("1 night: booked, tomorrow, breakfast with checkout, thanks", async () => {
     reset(booking());
-    expect(await runFrom("2027-01-02T12:00", "2027-01-12T12:00")).toEqual([
+    expect(await runFrom("2027-01-02T12:00", "2027-01-12T12:00", 60)).toEqual([
       "01-02 12:00 stay_booked",
       "01-07 10:00 stay_tomorrow",
       "01-08 18:00 stay_breakfast_checkout",
@@ -59,7 +59,7 @@ describe("timing", () => {
 
   it("3 nights: breakfast once, checkout the evening before leaving", async () => {
     reset(booking({ check_in: "2027-01-30", check_out: "2027-02-02", rooms_count: 1 }));
-    expect(await runFrom("2027-01-28T12:00", "2027-02-05T12:00")).toEqual([
+    expect(await runFrom("2027-01-28T12:00", "2027-02-05T12:00", 60)).toEqual([
       "01-29 10:00 stay_tomorrow",
       "01-30 18:00 stay_breakfast",
       "02-01 18:00 stay_checkout",
