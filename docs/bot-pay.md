@@ -41,12 +41,17 @@ that leave a choice ("Easter weekend", "a weekend in March", "next Friday", a we
 **A request for a person comes before everything else** (`wantsPerson()` in `read.ts`): "I want a person", "can someone call me", "manager", at any step. "A person" is never a
 guest count; "1 person" and "one person" are.
 
-**A question is answered first**, by the AI from the facts or by handing it to a person, and then the open question is asked again as a second message.
-The bot answers a question itself only when every word of it is about something it knows (`answersQuestion()`): "can I pay?" gets the link, "can I pay at the hotel?" a person. What the AI
-makes of a question other than an answer from the facts also goes to a person. A word like "second", "next" or "after" is a date only beside a day, month, week or holiday
-(`stayPart()`): "is there a second room?" gets a person, "next Friday" gets "Which exact dates…?". A price question gets the price only when it is about what is chosen already
-(`readPriceAsk()`): "how much is it?", but "how much for a week?" goes to a person, and a group over 6 gets its own text. So no question gets only the open question or the pay link back.
-A question is never a name or a change of a paid stay, and a day in it counts only when it asks for a stay, a price or free days. Dates about a year away or more show their year. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
+**A question changes nothing** (`onTyped()` in `bot.ts`, the one gate in front of every step). A message that reads as a question (`isQuestion()`: a question mark, or a question
+word first, "do u" and "pls is there" included) or asks a price never changes the name, dates, nights, guests, option, way to pay or hold. It gets the certain answer, else a person; then the open question comes again.
+- Days in it, with no full dates chosen yet, are shown back ("Do you mean …?") and used, with the guests and option named, only after a Yes. "8 to 10 January for 2. Is breakfast included?" too: the person first, then the dates.
+- With dates chosen, other days or nights get their price from the availability reply, if free ("is one night possible?", "is 15 to 17 January free?"); else a person. The guest changes the stay in plain words ("15 to 17 January") or with "Change something".
+- A price is given only for days and guests we can work out (`readPriceAsk()`): "how much for a week?" or "for Christmas" goes to a person, and a group over 6 gets its own text.
+- "Can I pay?" gets the link, "can I pay at the hotel?" a person (`answersQuestion()`). What the AI makes of a question, other than an answer from the facts, goes to a person too.
+- The site's ready-made text keeps its own lines; only what the guest typed under it counts as the question.
+
+A word like "second", "next" or "after" is a date only beside a day, month, week or holiday (`stayPart()`). Dates about a year away or more show their year.
+
+**A name** is 1 to 4 words, none of them a question word, a common verb or a thing guests ask about (`readName()`). Anything else gets a person and the question for the name again.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to
 35 minutes, so those look taken: for 40 minutes after that message the bot points to the link in it instead of saying "taken". Asked
@@ -110,7 +115,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - {dates} is free: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total / Which would you like? [1 Room] [2 Rooms] [Entire House]
 
 **Name, summary, payment**
-- For {Fri 8 to Sun 10 January}: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total *(asked for the price in the middle of a booking; then the open question)*
+- For {Fri 8 to Sun 10 January}: / {Entire House}: {GH₵2,000} a night, {GH₵4,000} in total *(asked for a price, or if other days are possible, in the middle of a booking; then the open question)*
 - What name should the booking be under?
 - {Entire House, Fri 8 to Sun 10 January}, {2 guests}, for {name}. The total is {GH₵4,000}. Shall we go ahead? [Yes] [Change something] [Cancel]
 - What would you like to change? [Dates] [Guests] [Cancel]

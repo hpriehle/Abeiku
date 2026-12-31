@@ -77,7 +77,7 @@ function readDaysOnly(input: string, asked: boolean): number[] {
 
 // Words of someone who books. Any other word makes a message unclear, and then nothing is taken from it without asking.
 const BOOKING_WORDS = new Set(
-  ("hi hello hey good morning afternoon evening day days please pls plz kindly thanks thank you ok okay yes yeah no sure great perfect so just actually instead rather now then also and with i i'm i'd i'll i've we we're we'd we'll us me my our a an the it it's this that these those " +
+  ("hi hello hey good morning afternoon evening day days u please pls plz kindly thanks thank you ok okay yes yeah no sure great perfect so just actually instead rather now then also and with i i'm i'd i'll i've we we're we'd we'll us me my our a an the it it's this that these those " +
     "is are be been do does did can could may might should would will want wants wanna need needs like love prefer look looking hoping planning thinking wondering if possible maybe probably perhaps for to at from on of in by or " +
     "book booking books reserve reserving reservation make stay staying spend come coming travel visit arrive arriving arrival checkin start starting get getting have there any anything what what's which about how much price prices rate rates cost costs total per each night nights " +
     "free available availability open vacancy vacancies space room rooms house home villa place hotel property entire whole full all single double date dates option options let let's change move switch take different other another new still sir madam aracuya there's trip here").split(" ")
@@ -355,6 +355,7 @@ const NOT_A_NAME = new Set(
     "in to from of on at by end mid early sometime not yes no ok okay yet still later soon now today tonight tomorrow yesterday until till before after next last weekend week month night nights date dates day days for with without about any some one two three four five six seven eight nine ten " +
     "wifi wi-fi internet breakfast lunch dinner food meal meals menu drinks pool beach parking taxi transfer airport pickup shuttle room rooms house price prices cost discount refund photo photos picture pictures location address directions " +
     "hello hi hey please pls sorry thanks thank sure maybe same moment minute hold name names " +
+    "u ur r allow allows allowed accept accepts accepted bother bothers smoke smoking cooking swimming bring bringing use using work works rain eat eating drink drinking sleep sleeping speak happen happens possible dog dogs cat cats pet pets men women " +
     // Remarks and chat words.
     "brb dunno gimme sec deciding lol omg hmm hm um uh oh wow nah nope yep yeah yup idk btw asap afk ttyl haha much many very so really quite more less worse expensive cheap cheaper costly pricey affordable pay amount total deposit fee fees money card momo " +
     "sounds looks seems feels free cancellation policy available availability included include offer busy tired hungry driving working talking back again anyway whatever nothing something anything everything nobody someone somebody nevermind help problem issue error correct understood " +
@@ -377,13 +378,13 @@ export function readName(input: string): string | null {
   if (/^(?:i am|i['’`]m|it['’`]s|it is) /i.test(text) && !/^\p{Lu}/u.test(name)) return null;
   const when = readStay(name, "2027-01-02");
   if (when.clear && when.dates && !/^(?:april|may|june|august)$/i.test(name)) return null;
-  return name.length >= 2 && name.length <= 80 && /^[\p{L}\p{M}'’.\- ]+$/u.test(name) && said.length <= 6 ? name : null;
+  return name.length >= 2 && name.length <= 80 && /^[\p{L}\p{M}'’.\- ]+$/u.test(name) && said.length <= 4 ? name : null;
 }
 
-const LEAD_IN = "(?:(?:hi|hello|hey|please|pls|ok|okay|yes|yeah|no|and|but|so|also|then|well|oh|thanks|thank you|great|cool|sorry|excuse me|actually|btw|by the way|good (?:morning|afternoon|evening))\\W+)*";
+const LEAD_IN = "(?:(?:hi|hello|hey|please|pls|ok|okay|yes|yeah|no|plz|kindly|sir|madam|and|but|so|also|then|well|oh|thanks|thank you|great|cool|sorry|excuse me|actually|btw|by the way|good (?:morning|afternoon|evening))\\W+)*";
 // "May 5 to 7" is a date.
 const ASKS = new RegExp(
-  `^\\W*${LEAD_IN}(?:(?:can|could|do|does|did|is|are|am|was|were|have|has|what|whats|when|which|who|whos|whose|how|hows|where|wheres|why|if|will|would|shall|any|should|must|may(?!\\W*(?:\\d|$|(?:or|to|for|until|till|and|please)\\b)))\\b(?! (?:be |is )?fine\\b)|(?:isn't|aren't|don't|doesn't|didn't|won't|wouldn't|couldn't|shouldn't|haven't|hasn't) (?:i|we|you|they|it|he|she|there|the|this|that)\\b)`
+  `^\\W*${LEAD_IN}(?:(?:u|ur|r|du|cn|wat|wats|wen|hw|possible|y(?= (?:is|are|r|do|does|no|not|can|cant|u)\\b)|can|could|do|does|did|is|are|am|was|were|have|has|what|whats|when|which|who|whos|whose|how|hows|where|wheres|why|if|will|would|shall|any|should|must|may(?!\\W*(?:\\d|$|(?:or|to|for|until|till|and|please)\\b)))\\b(?! (?:be |is )?fine\\b)|(?:isn|aren|don|doesn|didn|won|can|wouldn|couldn|shouldn|haven|hasn)'?t (?:i|we|you|u|they|it|he|she|there|the|this|that)\\b)`
 );
 
 /** Asks something, with or without a question mark. */
@@ -391,8 +392,9 @@ export function isQuestion(input: string): boolean {
   const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
   return (
     /[?？]/.test(text) ||
-    partsOf(text).some((part) => ASKS.test(part)) ||
-    /\b(?:do you|is there|are there|can (?:i|we|you)|could (?:i|we|you)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
+    // "Will Smith" is a name.
+    partsOf(input.replace(/[’`]/g, "'").trim()).some((part) => ASKS.test(part.toLowerCase()) && !/^(?:Will|May)(?: \p{Lu}[\p{Ll}'-]+){1,3}\W*$/u.test(part)) ||
+    /\b(?:(?:do|are|r) (?:you|u)|is there|are there|can (?:i|we|you|u)|could (?:i|we|you|u)|how (?:do|does|much|many|far|long|is|are)|what (?:is|are|time|about)|want(?:ed)? to (?:know|ask)|wondering|tell me)\b/.test(text)
   );
 }
 

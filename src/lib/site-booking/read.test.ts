@@ -177,8 +177,8 @@ it("a question is understood only when nothing else is in it", () => {
 });
 
 it("questions by how they start, and a date in May", () => {
-  for (const text of ["who will meet us", "why is it so far", "may we bring a cake", "will it rain", "Thanks, is parking included", "have you got a fridge", "isn't there a fan", "Ama, what time is lunch", "8 to 10 January. does it have a fan"]) expect(isQuestion(text), text).toBe(true);
-  for (const text of ["May 5 to 7", "May", "may or june", "any is fine", "thanks, 2 people"]) expect(isQuestion(text), text).toBe(false);
+  for (const text of ["who will meet us", "why is it so far", "may we bring a cake", "will it rain", "Thanks, is parking included", "have you got a fridge", "isn't there a fan", "Ama, what time is lunch", "8 to 10 January. does it have a fan", "do u allow smoking", "u have parking", "pls do u have wifi", "dont you have a pool", "wat time is lunch", "will it rain", "Will dogs bother you", "Will Smith?"]) expect(isQuestion(text), text).toBe(true);
+  for (const text of ["May 5 to 7", "May", "may or june", "any is fine", "thanks, 2 people", "Will Smith", "May Ansah", "y", "pls book 8 to 10 January"]) expect(isQuestion(text), text).toBe(false);
   for (const text of ["any balcony", "will dogs bother you", "may pets swim"]) expect(readName(text), text).toBeNull();
   for (const text of ["Will Smith", "will smith", "May Ansah Boateng"]) expect(readName(text), text).toBe(text);
 });

@@ -127,7 +127,8 @@ describe("booking in the chat", { timeout: 20_000 }, () => {
   });
 
   it("everything in one message skips the questions", async () => {
-    expect(await say("Can I book the entire house for 4 people from 8th to 10th January?")).toBe("What name should the booking be under?");
+    expect(await say("Can I book the entire house for 4 people from 8th to 10th January?")).toBe("Do you mean Fri 8 to Sun 10 January? [Yes|Other dates]");
+    expect(await say("yes")).toBe("What name should the booking be under?");
     expect(await say("my name is Kofi Asante")).toMatch(/^Entire House, Fri 8 to Sun 10 January, 4 guests, for Kofi Asante\./);
     expect(await say("yes please")).toContain("How would you like to pay?");
     expect(await say("card or momo, what is better")).toContain("How would you like to pay?");
@@ -472,8 +473,8 @@ describe("dates we can't be sure of", { timeout: 20_000 }, () => {
     expect(await say("yes")).toBe(dates.includes(" to ") ? `How many guests will stay ${dates}?` : `Arriving ${dates}. How many nights would you like to stay?`);
   });
   it.each([
-    ["how about 5 to 7 March?", "How many guests will stay Fri 5 to Sun 7 March?"], ["I need a room for two nights from Saturday", "How many guests will stay Sat 2 to Mon 4 January?"],
-    ["Is 14 February free?", "Arriving Sun 14 February. How many nights would you like to stay?"], ["do you have rooms this weekend?", "Do you mean Fri 1 to Sun 3 January? [Yes|Other dates]"],
+    ["how about 5 to 7 March?", "Do you mean Fri 5 to Sun 7 March? [Yes|Other dates]"], ["I need a room for two nights from Saturday", "How many guests will stay Sat 2 to Mon 4 January?"],
+    ["Is 14 February free?", "Do you mean Sun 14 February? [Yes|Other dates]"], ["do you have rooms this weekend?", "Do you mean Fri 1 to Sun 3 January? [Yes|Other dates]"],
   ])("%s: read, first and at the dates question", async (text, answer) => {
     vi.setSystemTime(new Date("2026-12-31T12:00:00Z"));
     expect(await say(text)).toBe(answer);
@@ -580,6 +581,66 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     }
     expect(site.bookings).toHaveLength(step === "held" ? 1 : 0);
   });
+  const HELD_STEP = ["held", ["8 to 10 January", "2", "entire house", "Ama Mensah", "yes", "momo"], / is held for you for 30 minutes/] as (typeof steps)[number];
+  // Anything a guest may ask, whatever the step: nothing in the booking moves, and the answer is never only the step.
+  it.each([...steps, HELD_STEP])("at %s: no question changes anything", async (step, before, again) => {
+    for (const text of before) await say(text);
+    const kept = () => {
+      const { ask: open, checkIn, checkOut, guests, rooms, name, hold } = draft();
+      return JSON.stringify({ open, checkIn, checkOut, guests, rooms, name, hold });
+    };
+    const was = kept();
+    const toPerson = [
+      "do u allow smoking", "do dogs allowed", "do u accept bitcoin", "do men cook", "do dogs bother anyone", "u have parking", "u allow dogs", "pls do u have a generator", "plz is there a fan", "does it rain", "can u cook for us", "r u near the beach", "dont u have a pool", "wat time is lunch", "du you have towels", "possible to smoke inside",
+      "what does a week cost?", "how much for christmas?", "how much next month?", "what does a month cost", "price for christmas", "do you have a cot for 1 child?", "is the 2nd bed big?", "Kofi?", "are 3 people too many", "could it be under another name?", "is 5 ok?", "Entire house?",
+    ];
+    for (const text of toPerson) {
+      const { out, needs } = await ask(text);
+      expect(out[0], text).toBe(PERSON);
+      expect(out.at(-1), text).toMatch(step === "dates" ? /^(?:What|Which exact) dates would you like to stay\?/ : again);
+      expect(needs, text).toMatchObject({ kind: "needs_person" });
+      expect(kept(), text).toBe(was);
+    }
+    // With an answer of their own: the price, the way to pay, the buttons.
+    const answered = [
+      "is one night possible?", "can we do 3 nights?", "is 15 to 17 January free?", "how much for 15 to 17 January?", "can we be 4 people 8 to 10 January?", "can I book 2 rooms for 15 to 17 January for 3 people?", "can we stay until the 12th?", "We'd like 15 to 17 January for 4. Is breakfast included?", "can I change my dates?", "can we change to 15 to 17 January?",
+      "can I cancel my booking?", "can you cancel?", "can I pay by card?", "can I pay with momo?", "how do I pay?", "how much is it?", "how much for 3 nights?", "price for 3 nights", "can I book a room?", "can I see photos of the rooms?", "is 8 January 2026 free?", "yes?", "no?", "3?",
+    ];
+    for (const text of answered) {
+      const { out } = await ask(text);
+      expect(out.length, text).toBeGreaterThan(0);
+      expect(kept(), text).toBe(was);
+    }
+    expect(calls("cancel")).toHaveLength(0);
+    expect(site.bookings.map((b) => b.status)).toEqual(step === "held" ? ["hold"] : []);
+  });
+  it("one night asked about: its price or shown back, the stay is not cut", async () => {
+    await say("8 January");
+    expect(await say("is one night possible?")).toBe("Do you mean Fri 8 to Sat 9 January? [Yes|Other dates]");
+    expect(await say("no")).toBe("Arriving Fri 8 January. How many nights would you like to stay?");
+    await say("2");
+    for (const text of ["2", "entire house", "Ama Mensah", "yes"]) {
+      const { out } = await ask("is one night possible?");
+      expect(out[0]).toContain("For Fri 8 to Sat 9 January:");
+      expect(out).toHaveLength(2);
+      expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
+      await say(text);
+    }
+  });
+  it("after the link ended: a question keeps the stay that can be booked again", async () => {
+    await toHold();
+    vi.setSystemTime(new Date("2027-01-02T12:40:00Z"));
+    await say("I paid");
+    for (const text of ["can I change my dates?", "how much is it?", "is 15 to 17 January free?", "can you cancel my booking?", "do u allow smoking", "how much for christmas?"]) {
+      expect((await ask(text)).out.at(-1), text).toMatch(/^That payment link has ended/);
+      expect(draft(), text).toMatchObject({ ask: "ended", checkIn: "2027-01-08", checkOut: "2027-01-10", guests: 2, rooms: 3, name: "Ama Mensah" });
+    }
+  });
+  it("a name only when it looks like one", async () => {
+    for (const text of ["8 to 10 January", "2", "entire house"]) await say(text);
+    for (const text of ["dogs allowed", "men cook here", "u allow smoking", "Ama Kofi Yaw Esi Abena"]) expect((await ask(text)).out, text).toEqual([PERSON, "What name should the booking be under?"]);
+    expect(await say("Will Smith")).toContain("for Will Smith.");
+  });
   it("how to pay is known: said, then the step again", async () => {
     for (const text of ["book", "8 to 10 January", "2", "entire house", "Ama Mensah"]) {
       await say(text);
@@ -596,7 +657,8 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
   });
   it("one more night is added to the stay", async () => {
     await say("8 to 10 January");
-    expect(await say("can I stay one more night?")).toBe("How many guests will stay Fri 8 to Mon 11 January?");
+    expect(await say("can I stay one more night?")).toMatch(/^For Fri 8 to Mon 11 January:\n1 Room: [\s\S]*\nHow many guests will stay Fri 8 to Sun 10 January\?$/);
+    expect(await say("one more night please")).toBe("How many guests will stay Fri 8 to Mon 11 January?");
   });
   it.each(steps.slice(3).concat([["held", ["8 to 10 January", "2", "entire house", "Ama Mensah", "yes", "momo"], / is held for you for 30 minutes/]]))("at %s: the price of something else is no price we know", async (step, before, again) => {
     for (const text of before) await say(text);
@@ -626,16 +688,22 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     }
     if (step === "held") expect((await ask("how much for one night?")).out[0]).toBe(PERSON);
     else {
-      await say("how much for one night?");
-      expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-09" });
+      const { out } = await ask("how much for one night?");
+      expect(out[0]).toContain("For Fri 8 to Sat 9 January:");
+      expect(out[1]).toMatch(again);
+      expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-10" });
     }
   });
-  it("the price for other nights or dates is shown before the next question", async () => {
-    expect(await say("how much for 8 to 10 January?")).toMatch(/^For Fri 8 to Sun 10 January:\n1 Room: [\s\S]*Entire House: GH₵2,000 a night, GH₵4,000 in total\nHow many guests/);
-    expect(await say("how much for one week?")).toMatch(/^For Fri 8 to Fri 15 January:\n1 Room: [\s\S]*GH₵14,000 in total\nHow many guests/);
+  it("the price for other nights or dates is shown, and the booking stays as it is", async () => {
+    expect(await say("how much for 8 to 10 January?")).toMatch(/^For Fri 8 to Sun 10 January:\n1 Room: [\s\S]*Entire House: GH₵2,000 a night, GH₵4,000 in total\nDo you mean Fri 8 to Sun 10 January\? \[Yes\|Other dates\]$/);
+    await say("yes");
+    expect(await say("how much for one week?")).toMatch(/^For Fri 8 to Fri 15 January:\n1 Room: [\s\S]*GH₵14,000 in total\nHow many guests will stay Fri 8 to Sun 10 January\?$/);
     await say("2");
     await say("entire house");
     expect(await say("how much for 3 nights?")).toBe("For Fri 8 to Mon 11 January:\nEntire House: GH₵2,000 a night, GH₵6,000 in total\nWhat name should the booking be under?");
+    expect(await say("Is 15 to 17 January free?")).toBe("For Fri 15 to Sun 17 January:\nEntire House: GH₵2,000 a night, GH₵4,000 in total\nWhat name should the booking be under?");
+    site.taken = ["2027-01-15"];
+    expect((await ask("Is 15 to 17 January free?")).out).toEqual([PERSON, "What name should the booking be under?"]);
   });
   it("the price for a group, before the guests are known", async () => {
     await say("8 to 10 January");
@@ -644,7 +712,7 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     expect((await ask("how much for 10 people?")).out).toEqual([T.tooMany(10), "How many guests will stay Fri 8 to Sun 10 January?"]);
     tables.conversations = [];
     expect((await ask("how much for 10 people?")).out).toEqual([T.tooMany(10)]);
-    expect(await say("how much is it for a week?")).toMatch(/^What dates would you like to stay\? We'll show you the price/);
+    expect((await ask("how much is it for a week?")).out).toEqual([PERSON]);
   });
   it("dates next to such a question are kept, after the person", async () => {
     for (const text of ["is there a second room for 8 to 10 January?", "are the rooms next to each other 8 to 10 January?", "can we come 8 to 10 January with a baby?"]) {
@@ -657,8 +725,10 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
   it.each(["is there a second room?", "are the rooms next to each other?", "could we have 2 rooms next to each other?", "can we stay after checkout?", "is there a place to stay before check-in?", "can we be 6 with a baby?"])("a new guest: %s", async (text) => {
     expect(await ask(text)).toMatchObject({ out: [PERSON], needs: { kind: "needs_person" } });
   });
-  it.each(["is the house available for christmas?", "do you have rooms for the holidays?", "do you have a room next Friday?", "is the house free after Easter?", "do you have rooms in the first week of March?", "is the house free after 8 January?", "do you have a room before the 10th?"])("%s: which exact dates", async (text) => {
-    expect(await say(text)).toMatch(/^Which exact dates would you like to stay\?/);
+  it.each(["is the house available for christmas?", "do you have rooms for the holidays?", "do you have a room next Friday?", "is the house free after Easter?", "do you have rooms in the first week of March?", "is the house free after 8 January?", "do you have a room before the 10th?"])("%s: a person, then which exact dates", async (text) => {
+    const { out, needs } = await ask(text);
+    expect(out).toEqual([PERSON, expect.stringMatching(/^Which exact dates would you like to stay\?/)]);
+    expect(needs).toMatchObject({ kind: "needs_person" });
   });
   it("6 with a baby is no count of 1", async () => {
     await say("8 to 10 January");
@@ -705,11 +775,12 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     await say("arriving 8 January");
     expect(await say("what is the price")).toBe("The price depends on your dates. Arriving Fri 8 January. How many nights would you like to stay?");
   });
-  it("dates and a question in one message: both are used", async () => {
+  it("dates and a question in one message: the question first, the rest used after the Yes", async () => {
     const { out, needs } = await ask("We'd like to book 8 to 10 January for 2. Is breakfast included?");
     expect(out[0]).toBe(PERSON);
-    expect(out[1]).toMatch(/^Fri 8 to Sun 10 January is free:/);
+    expect(out[1]).toBe("Do you mean Fri 8 to Sun 10 January? [Yes|Other dates]");
     expect(needs).toMatchObject({ kind: "needs_person" });
+    expect(await say("yes")).toMatch(/^Fri 8 to Sun 10 January is free:/);
     expect(draft()).toMatchObject({ guests: 2, ask: "option" });
   });
   it("a paid guest's questions and goodbyes are no change", async () => {

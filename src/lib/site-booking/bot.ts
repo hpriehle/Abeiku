@@ -83,8 +83,6 @@ interface Turn {
   stay?: GuestStay;
   /** Said once, in front of the next question. */
   lead?: string;
-  /** Asked what it costs, for the dates in the same message. */
-  price?: boolean;
 }
 
 const GUESTS_PER_ROOM = 2; // the contract's limit
@@ -189,7 +187,7 @@ export async function handleSiteBooking(hotel: Hotel, phone: string, message: Wh
     if (wantsPerson(added)) return act(t, "person");
     return isQuestion(added) ? (t.d.hold ? readWithAI(t, added) : takeAndAnswer(t, found, added)) : take(t, found);
   }
-  return onText(t);
+  return onTyped(t);
 }
 
 /** The payment came just before this message: say so, and still pass on what the guest asks. */
@@ -310,29 +308,111 @@ async function onButton(t: Turn, id: string): Promise<Result> {
       if (!forThis || (!d.hold && d.ask !== "method")) return d.hold ? sendLink(t) : advance(t);
       return hold(t, name);
   }
-  return onText(t);
+  return onTyped(t);
 }
 const meantId = ({ dates }: Found) => `${dates!.checkIn}_${dates!.checkOut ?? ""}`;
 const isDay = (v: string | undefined): v is string => /^\d{4}-\d{2}-\d{2}$/.test(v ?? "") && isoDate(...(v!.split("-").map(Number) as [number, number, number])) === v;
 
 // --- Typed messages ---
 
-async function onText(t: Turn): Promise<Result> {
+/** The one gate in front of every step: a question is answered and changes nothing, only plain words fill in or change a booking. */
+const onTyped = (t: Turn) => (isQuestion(t.text) || readIntent(t.text) === "price" ? onQuestion(t) : onText(t));
+
+/**
+ * Answers what is certain, hands the rest to a person, then asks the open question again. The name, dates, guests, option,
+ * way to pay and hold stay as they are; days named before any are chosen are shown back, and used only after a Yes.
+ */
+async function onQuestion(t: Turn): Promise<Result> {
   const { d, text, today } = t;
-  const question = isQuestion(text);
   let intent = readIntent(text);
-  // Before anything reads a number or a name.
   if (intent === "person") return act(t, intent);
   // With a later step open these would only repeat it.
-  if (question && ((intent === "greeting" && (d.ask || d.hold)) || (intent === "book" && (d.hold || (d.ask && !["dates", "ended"].includes(d.ask)))))) intent = null;
+  if ((intent === "greeting" && (d.ask || d.hold)) || (intent === "book" && (d.hold || (d.ask && !["dates", "ended"].includes(d.ask))))) intent = null;
+
+  const method = d.ask === "method" || d.hold || !t.stay ? readMethod(text) : null;
+  // "Can I pay by card?": the link changes on the tap, or on plain words like "card".
+  if (method && d.hold && d.hold.method !== method) return say(t, T.otherMethod(method), [button("site_keep", B.keepLink), button(`site_${method}_${choiceOf(d)}`, B[method])]);
+  if (method) return sayMethods(t);
+  if (intent === "link") return act(t, intent);
+
+  // "Is there a second room?", "can we be 6 with a baby?": about more than the stay; only plain dates in it are read.
+  const plain = stayPart(text);
+  const more = !intent && plain !== text.replace(/\s+/g, " ");
+  if (more && (d.hold || (t.stay && !d.ask))) return readWithAI(t);
+  const standing = onStanding(t, intent);
+  if (standing) return standing;
+
+  const inPlain = more ? readStay(plain, today).dates : null;
+  const read: Details = !more ? readDetails(t, text, intent) : inPlain && typeof inPlain === "object" ? readDetails(t, plain, null) : {};
+  let named: Found | undefined = read.dates ? read : read.unsure;
+  if (more && named) named = { dates: named.dates };
+  let question = more || asksMore(text, today) ? text : undefined;
+  // Part of it is a booking, the rest a question: "8 to 10 January for 2. Is breakfast included?"
+  const parts = partsOf(text);
+  if (!more && !read.dates && parts.length > 1 && !readStay(text, today, d.ask === "dates").clear) {
+    const clear = parts.filter((part) => readStay(part, today).clear);
+    const rest = parts.filter((part) => !clear.includes(part));
+    const booking = clear.length && rest.some(isQuestion) ? readDetails(t, clear.join(" "), intent) : {};
+    // Another day in the rest may change the first.
+    if ((booking.dates || booking.unsure) && !rest.some((part) => !isQuestion(part) && readStay(part, today).dates)) {
+      named = booking.dates ? booking : booking.unsure;
+      question = rest.join(" ");
+    }
+  }
+
+  if (named?.guests && named.guests > MAX_GUESTS) return handOver(t, undefined, T.tooMany(named.guests), `A group of ${named.guests}. ${asks(t)}`);
+  const offer = named && !d.checkOut ? () => askMeant(t, named) : undefined;
+  if (question && (named || !intent)) return readWithAI(t, question, offer);
+  if (named) {
+    if (offer && intent !== "price") return offer();
+    return quote(t, named, offer);
+  }
+  if (read.again) {
+    if (d.checkIn) return handOver(t);
+    const askAgain = () => {
+      Object.assign(d, { ask: "dates", meant: undefined } satisfies Draft);
+      return askDates(t, read.again!);
+    };
+    // A day that has passed is a certain answer; "for Christmas" has none.
+    return read.again === T.datesExact ? handOver(t, askAgain) : askAgain();
+  }
+
+  switch (intent) {
+    case "price": {
+      const { plain: known, guests } = readPriceAsk(text);
+      // "What does a week cost?" before the dates: no price we know.
+      return known || d.checkOut || (guests && guests > MAX_GUESTS) ? act(t, intent) : handOver(t);
+    }
+    case "cancel":
+      return handOver(t);
+    case "change":
+      return d.ask && d.checkIn && d.ask !== "ended" ? act(t, intent) : handOver(t);
+    case "book":
+      return d.ask ? again(t) : act(t, intent);
+    default:
+      return intent ? act(t, intent) : readWithAI(t);
+  }
+}
+
+/** The price of a stay that is only asked about; the booking in progress stays as it is. */
+async function quote(t: Turn, { dates, guests, rooms }: Found, next: () => Promise<Result> = () => (t.d.ask || !t.lead ? again(t) : advance(t))): Promise<Result> {
+  const { checkIn, checkOut } = dates!;
+  const free = checkOut ? await siteAvailability(checkIn, checkOut) : undefined;
+  const fitting = free?.ok ? free.tiers.filter((tier) => tier.rooms * GUESTS_PER_ROOM >= (guests ?? t.d.guests ?? 1)) : [];
+  const chosen = fitting.filter((tier) => tier.rooms === (rooms ?? t.d.rooms));
+  if (!fitting.length || (rooms && !chosen.length)) return handOver(t, next);
+  await say(t, T.prices(stayDates(checkIn, checkOut!), chosen.length ? chosen : fitting));
+  return next();
+}
+
+async function onText(t: Turn): Promise<Result> {
+  const { d, text } = t;
+  const intent = readIntent(text);
+  // Before anything reads a number or a name.
+  if (intent === "person") return act(t, intent);
 
   // Before the rest: "I want to pay by card" also asks for the link.
-  const method = d.ask === "method" || d.hold || (question && !t.stay) ? readMethod(text) : null;
-  // "Can I pay by card?" asks; the link changes on the tap, or on plain words like "card".
-  if (method && question) {
-    if (d.hold && d.hold.method !== method) return say(t, T.otherMethod(method), [button("site_keep", B.keepLink), button(`site_${method}_${choiceOf(d)}`, B[method])]);
-    return sayMethods(t);
-  }
+  const method = d.ask === "method" || d.hold ? readMethod(text) : null;
   if (method) return hold(t, method);
   // These mean the same whatever we asked.
   if (intent && ["paid", "cancel", "link"].includes(intent)) return act(t, intent);
@@ -348,62 +428,46 @@ async function onText(t: Turn): Promise<Result> {
   if (d.ask === "confirm" && intent === "yes") return agreed(t);
   if (d.ask === "confirm" && intent === "no") return act(t, "change");
   if (d.ask === "ended" && intent === "yes") return advance(t);
-  if (d.ask === "dates" && d.meant && intent === "yes") return take(t, d.meant);
-  if (d.ask === "dates" && d.meant && intent === "no") return newDates(t);
-  if ((d.ask === "ended" || d.ask === "dates") && intent === "no") return act(t, "cancel");
-
-  // "Is there a second room?", "can we be 6 with a baby?": answered first; only plain dates in it are used after that.
-  const plain = stayPart(text);
-  if (question && !intent && plain !== text.replace(/\s+/g, " ")) {
-    const named = readStay(plain, today).dates;
-    const read: Details = !d.hold && !(t.stay && !d.ask) && named && typeof named === "object" ? readDetails(t, plain, null) : {};
-    const dates = read.dates ?? read.unsure?.dates;
-    const meant = dates && { dates };
-    return readWithAI(t, text, meant ? () => askMeant(t, meant) : undefined);
-  }
-
-  const whole = readStay(text, today, d.ask === "dates");
-  const change = intent === "change" || (whole.clear && !!whole.dates && /\b(?:instead|change|move|switch)\b/i.test(text) && !(question && /\blater\b/i.test(text)));
-  if (d.hold) return onTextWhileHeld(t, intent, change);
-  if (t.stay && !d.ask && intent !== "book") {
-    const { booking } = t.stay;
-    const other = whole.clear && whole.numbers && typeof whole.dates === "object" && whole.dates?.checkOut && (whole.dates.checkIn !== booking.check_in || whole.dates.checkOut !== booking.check_out);
-    if (change || other) return paidChange(t);
-    return intent && intent !== "price" ? act(t, intent) : readWithAI(t);
-  }
-
-  const read = readDetails(t, text, intent);
-  if (read.dates) {
-    t.price = intent === "price";
-    return take(t, read);
-  }
-  // Part of it is a booking, the rest a question: keep the first, answer the second.
-  const parts = partsOf(text);
-  if (parts.length > 1 && !whole.clear) {
-    const clear = parts.filter((part) => readStay(part, today).clear);
-    const booking = clear.length < parts.length && readDetails(t, clear.join(" "), intent);
-    if (booking && (booking.dates || booking.guests || booking.rooms)) {
-      const rest = parts.filter((part) => !clear.includes(part));
-      // Another day in the rest may change the first.
-      if (rest.some(isQuestion) && !rest.some((part) => !isQuestion(part) && readStay(part, today).dates)) return takeAndAnswer(t, booking, rest.join(" "));
+  if (d.meant && (d.ask === "dates" || d.ask === "nights")) {
+    if (intent === "yes") return take(t, d.meant);
+    if (intent === "no" && d.ask === "dates") return newDates(t);
+    // The arrival day stands: only the nights are open.
+    if (intent === "no") {
+      d.meant = undefined;
+      return advance(t);
     }
   }
-  if (read.guests || read.rooms) return take(t, read);
-  if (read.unsure) {
-    const { unsure } = read;
-    return asksMore(text, today) ? readWithAI(t, text, () => askMeant(t, unsure)) : askMeant(t, unsure);
-  }
-  // "How much is the house for Christmas?" with other dates chosen: a price we don't know, not new dates.
-  if (read.again && !(read.again === T.datesExact && intent === "price" && d.checkOut)) {
+  if ((d.ask === "ended" || d.ask === "dates") && intent === "no") return act(t, "cancel");
+
+  const standing = onStanding(t, intent);
+  if (standing) return standing;
+
+  const read = readDetails(t, text, intent);
+  if (read.dates || read.guests || read.rooms) return take(t, read);
+  if (read.unsure) return askMeant(t, read.unsure);
+  if (read.again) {
     d.ask = "dates";
     d.meant = undefined;
     return askDates(t, read.again);
   }
 
   // Which card decides the currency.
-  if (d.ask === "method" && (intent === "momo" || intent === "card" || (/\bcard\b/i.test(text) && !isQuestion(text)))) return askMethod(t);
+  if (d.ask === "method" && (intent === "momo" || intent === "card" || /\bcard\b/i.test(text))) return askMethod(t);
   if (intent) return act(t, intent);
   return readWithAI(t);
+}
+
+/** With a stay held or paid, nothing typed changes it. Answers nothing when there is no such stay. */
+function onStanding(t: Turn, intent: Intent | null): Promise<Result> | undefined {
+  const { d, stay, text } = t;
+  const whole = readStay(text, t.today, d.ask === "dates");
+  const change = intent === "change" || (whole.clear && !!whole.dates && /\b(?:instead|change|move|switch)\b/i.test(text) && !(isQuestion(text) && /\blater\b/i.test(text)));
+  if (d.hold) return onTextWhileHeld(t, intent, change);
+  if (!stay || d.ask || intent === "book") return;
+  const { booking } = stay;
+  const other = whole.clear && whole.numbers && typeof whole.dates === "object" && whole.dates?.checkOut && (whole.dates.checkIn !== booking.check_in || whole.dates.checkOut !== booking.check_out);
+  if (change || other) return paidChange(t);
+  return intent && intent !== "price" ? act(t, intent) : readWithAI(t);
 }
 
 /** A stay is held and the link is out: what the guest says changes nothing. A clear wish for something else gets a question. */
@@ -485,7 +549,7 @@ function readDetails(t: Turn, text: string, intent: Intent | null): Details {
 /** Shows the dates back and uses them only after a Yes. */
 async function askMeant(t: Turn, meant: Found): Promise<void> {
   const { checkIn, checkOut } = meant.dates!;
-  t.d.ask = "dates";
+  if (t.d.ask !== "nights") t.d.ask = "dates";
   t.d.meant = meant;
   return say(t, T.datesMean(checkOut ? stayDates(checkIn, checkOut) : dayText(checkIn)), [button(`site_meant_${meantId(meant)}`, B.yes), button("site_dates", B.otherDates)]);
 }
@@ -526,7 +590,7 @@ async function again(t: Turn): Promise<Result> {
     return s.status === "hold" && Date.parse(d.hold.expiresAt) > Date.now() ? payLink(t) : tellStatus(t, d.hold, s.status);
   }
   if (!d.ask) return;
-  if (d.ask === "dates" && d.meant) return askMeant(t, d.meant);
+  if ((d.ask === "dates" || d.ask === "nights") && d.meant) return askMeant(t, d.meant);
   if (d.ask === "ended") return ended(t);
   if (d.ask === "method") return askMethod(t);
   return advance(t);
@@ -597,7 +661,6 @@ async function advance(t: Turn): Promise<Result> {
 
   if (!d.guests) {
     d.ask = "guests";
-    if (t.price) await say(t, T.prices(dates, d.tiers));
     return say(t, lead + T.guests(dates));
   }
 
@@ -613,7 +676,6 @@ async function advance(t: Turn): Promise<Result> {
 
   if (!d.name) {
     d.ask = "name";
-    if (t.price) await say(t, T.prices(dates, [chosen]));
     return say(t, lead + T.name);
   }
 
@@ -708,8 +770,9 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
         if (held && held.length) await say(t, T.prices(stayDates(d.hold.checkIn, d.hold.checkOut), held));
         return advance(t);
       }
+      if (d.ask === "ended" && d.checkIn && d.checkOut) return quote(t, { dates: { checkIn: d.checkIn, checkOut: d.checkOut } });
       if (d.checkIn && !d.checkOut) t.lead = T.priceNeedsDates;
-      if (d.checkIn && d.checkOut && d.tiers && d.ask && !["option", "ended"].includes(d.ask)) {
+      if (d.checkIn && d.checkOut && d.tiers && d.ask && d.ask !== "option") {
         const fitting = d.tiers.filter((tier) => tier.rooms * GUESTS_PER_ROOM >= (d.guests ?? about.guests ?? 1));
         const chosen = fitting.filter((tier) => tier.rooms === (d.rooms ?? about.rooms));
         if (!fitting.length || (about.rooms && !chosen.length)) return handOver(t);
@@ -879,7 +942,7 @@ async function readWithAI(t: Turn, question = t.text, next: () => Promise<Result
   // What the AI makes of a question is a guess: a person answers it, and the booking goes on.
   if (isQuestion(question)) {
     const { intent } = ai;
-    if (found.dates && !d.hold) return unknown(() => askMeant(t, found));
+    if (found.dates && !d.checkOut) return unknown(() => askMeant(t, found));
     // With the dates known, the price shown would be of those.
     return ["rooms", "greeting"].includes(intent) || (intent === "price" && !d.checkIn) ? unknown(() => act(t, intent as Intent)) : unknown();
   }
