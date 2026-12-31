@@ -26,9 +26,10 @@ const FILLER = words(
   "am are i i'd i'll i'm we we'd we'll we're would will like want prefer have can could may should be is it it's its that that's this please pls plz " +
     "thanks thank you ok okay good fine great perfect maybe probably approximately approx roughly hi hello hey tomorrow today morning breakfast " +
     "time at around about by for the a an and or to in say let's lets just also but so then us me my our all both eat expect hope hopefully " +
-    "yes yeah yep sure works there from between only instead actually rather make change noted",
+    "yes yeah yep sure works there from between only instead actually rather make change noted sharp exactly kindly if possible ideally do love nice lovely cool alright everyone everybody of",
 );
 const ARRIVAL = words("arrive arriving arrival arrives reach reaching get getting come coming here land landing eta check checkin check-in checking are afternoon evening night tonight late early");
+const DAY_PART = words("afternoon evening night tonight late");
 const FOOD = words(
   "nut nuts peanut peanuts groundnut groundnuts almonds cashew cashews egg eggs milk dairy cheese butter yoghurt yogurt cream lactose gluten wheat bread flour pork bacon ham " +
     "sausage sausages beef chicken meat red goat lamb fish seafood shellfish shrimp shrimps prawns crab lobster soy soya sesame sugar salt spice spices spicy pepper chilli chili " +
@@ -52,10 +53,27 @@ const NEVER_HAVE = new RegExp(`\\b((can't|cant|cannot|can not|shouldn't|should n
 const ALL_EATEN = new RegExp(`^((there's|theres|is|are|isn't|isnt|not) )*(nothing|anything|none|no foods?)( at all| really)?( that| which)? (i|we|they|he|she|anyone|any of us) ${NEVER} (eat|have|drink)( at all| really)?$`);
 /** The same with more around it ("nothing we can't eat except pork"): not for us to untangle. */
 const TWO_NEGATIVES = new RegExp(`\\b(nothing|anything|none|no foods?)\\b.*\\b${NEVER} (eat|have|drink)\\b`);
+/** "No breakfast please", "we don't eat breakfast": they want none. Not a diet, and no time to ask for. */
+const REFUSES = new RegExp(
+  `\\b(no|not|never|skip|skipping|without|nobody|none of us|nothing for|${NEVER})( (eat|eats|eating|have|having|want|wants|wanting|need|needs|needing|do|take|taking|like|require|really|usually|normally|any|the|our|to|for|be|thanks|thank you))* breakfasts?\\b(?! (before|until|till|so|that|too|as) )` +
+    "|\\bbreakfast( is| will be)? ((not|isn't|isnt|won't be) (needed|necessary|required|for (us|me)))\\b",
+);
+const POLITE_NO = /\bno\b[\s,.!]*(thanks|thank you|thank u)\b/;
+/** Greetings and thanks; they never change what the message says. */
+const COURTESY = new RegExp(
+  "\\b(have a (good|nice|great|lovely|blessed) (day|evening|night|afternoon|rest)|good ?(morning|evening|afternoon|night|day)|(hi|hello|hey) (there|team|dan|aracuya|abeiku|everyone|all)|" +
+    "how are you( doing)?( today)?|(many )?(thank you|thanks|thank u)( (so|very) much| a lot| again| in advance)?|(much )?appreciated|god bless( you)?|god willing|by god's grace|by the grace of god|insha ?allah|cheers|regards|(best|kind|warm) regards|" +
+    "see you( all)?( then| soon| tomorrow| later)?|sir|madam|madame|ma'am|maam|boss|dear)(?=$|[^\\w'])",
+  "g",
+);
+
 const LIMIT_HINT = /\b(no|not|nothing|without|avoid|never|except|apart|\w+n't|cant|cannot|dont|doesnt|hates?|dislikes?)\b/;
 
 const LIMITS = "((food )?allerg\\w*|(food )?intoleranc\\w*|(dietary |food )?(restrictions?|requirements?|needs))";
-const NO_DIET = new RegExp(`^((no|don't have any|do not have any|without any) ${LIMITS}(( or| and)( no)? ${LIMITS})*|everything|anything)$`);
+const NO_DIET = new RegExp(`^(no )?((i|we) )?((no|don't have any|dont have any|do not have any|without any) ${LIMITS}(( or| and)( no)? ${LIMITS})*|(can )?(eat )?(everything|anything))$`);
+/** "no we don't have any", said to "is there anything you can't eat?" */
+const HAVE_NONE = /^(no )?((i|we) )?(don't|dont|do not) have any(thing)?$/;
+const NO_WE_DONT = /^(no )?((i|we) )?(don't|dont|do not)$|^not that (i|we) know( of)?$/;
 const NOTHING = /^(no|nope|nah|none|nothing|nothing at all|not really|no nothing|no thats it|no that's it)$/;
 
 const MEAL = /\b(breakfasts?|lunch|dinner|supper|menu|meals?|food|hungry|eat|drinks?)\b/;
@@ -75,7 +93,11 @@ function normalize(text: string): string {
     .replace(/\bo'?\s?clock\b/g, " ")
     .replace(/\b(?:12 )?(?:noon|midday)\b/g, "12pm")
     .replace(/\b(five|six|seven|eight|nine|ten|eleven)\b/g, (w) => NUMBERS[w])
-    .replace(/\bhalf past (\d{1,2})\b/g, "$1:30")
+    .replace(/\bhalf (?:past )?(\d{1,2})(?=$|\D)/g, "$1:30")
+    .replace(/\b([01]\d|2[0-3])([0-5]\d)(?: ?(?:hrs?|hours|h))?\b/g, "$1:$2") // 0800
+    .replace(/\b(\d{1,2})h([0-5]\d)\b/g, "$1:$2") // 08h00
+    .replace(/(\d[:.]\d{2}) ?(?:hrs?|hours)\b/g, "$1")
+    .replace(/(\d) ?-?ish\b/g, "$1")
     .replace(/[^\p{L}\p{N}\s:.,;!?'\-&/~@]/gu, " ")
     .replace(/[^\S\n]+/g, " ");
 }
@@ -107,6 +129,13 @@ const hasFood = (s: string) => tokens(s).some((t) => FOOD.has(t) && !/^foods?$/.
 const maybeDiet = (s: string, asked: Asked) =>
   DIET_WORD.test(s) || NEVER_EAT.test(s) || /\b(diet\w*|restrictions?)\b/.test(s) || (asked === "breakfast" && NEVER_HAVE.test(s)) || (hasFood(s) && (asked === "breakfast" || asked === "daily" || LIMIT_HINT.test(s)));
 
+/** "we don't eat before 9", "I don't eat that early": says when, not what. */
+function eatsNothingNamed(own: string): boolean {
+  if (hasFood(own) || DIET_WORD.test(own)) return false;
+  const what = own.split(NEVER_EAT).pop()!;
+  return only(what, FILLER, WHO, words("before after until till early late much lot very too that this then when in mornings now any more anymore")) || /\b(before|after|until|till)\b/.test(what);
+}
+
 interface Time {
   hour: number;
   minute: number;
@@ -114,7 +143,7 @@ interface Time {
 }
 
 // A number alone is a time only at the start or after one of these: "we are 4" is people.
-const BEFORE_BARE = /(^|\b(at|around|about|by|say|maybe|like|probably|approximately|approx|roughly|from|between|and|to|or|is|breakfast|time|arrive|arriving|reach|eta)|[-~@&/])\s*$/;
+const BEFORE_BARE = /(^|\b(at|do|around|about|by|say|maybe|like|probably|approximately|approx|roughly|from|between|and|to|or|is|breakfast|time|arrive|arriving|reach|eta|tomorrow|today|morning|afternoon|evening|tonight|please|yes|ok|okay)|[-~@&/])\s*$/;
 
 /** The times in a clause, and the clause without them. */
 function takeTimes(clause: string, sentence: boolean): { times: Time[]; rest: string } {
@@ -143,8 +172,14 @@ function breakfastTime(t: Time): string | null {
   return hour >= 5 && hour <= 11 ? `${String(hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}` : null;
 }
 
-function arrivalTime(times: Time[], clause: string): string | null {
-  const said = /\bmorning\b/.test(clause) ? "am" : /\b(afternoon|evening|night|tonight)\b/.test(clause) ? "pm" : undefined;
+const MORNING = /\bmorning\b/;
+const LATER = /\b(afternoon|evening|night|tonight)\b/;
+
+function arrivalTime(times: Time[], clause: string, text: string): string | null {
+  // "Morning, around 5" greets, "in the morning, around 5" does not; "evening, around 7" is PM either way.
+  const greets = /^\W*morning\b/.test(text);
+  if (times.some((t) => !t.half) && (greets ? MORNING.test(clause) : MORNING.test(text) && !MORNING.test(clause))) return null;
+  const said = MORNING.test(clause) ? "am" : LATER.test(text) ? "pm" : undefined;
   const last = times[times.length - 1].half; // "between 4 and 5pm"
   const out: string[] = [];
   for (const t of times) {
@@ -160,6 +195,8 @@ function arrivalTime(times: Time[], clause: string): string | null {
 }
 
 export function parseStayText(text: string, asked: Asked): Understood | null {
+  // Before the courtesies go: "no thanks for breakfast".
+  if (REFUSES.test(normalize(text)) || (asked === "breakfast" && /\b(no need|not hungry)\b/.test(normalize(text)))) return { person: true };
   // An allergy is never just "not understood".
   return parse(text, asked) ?? (maybeDiet(normalize(text), asked) ? { person: true } : null);
 }
@@ -168,11 +205,12 @@ function parse(text: string, asked: Asked): Understood | null {
   // A long message says more than an answer.
   if (text.length > 300) return null;
   const out: Understood = {};
-  const clauses = normalize(text).split(/[,;!\n]+|\.(?!\d)|(?<=\?)/).map((c) => c.trim()).filter((c) => /[\p{L}\p{N}]/u.test(c));
+  const whole = normalize(text).replace(COURTESY, ",");
+  const clauses = whole.split(/[,;!\n]+|\.(?!\d)|(?<=\?)/).map((c) => c.trim()).filter((c) => /[\p{L}\p{N}]/u.test(c));
   let unsure = false; // something about food we could not read
   let dietOpen = false; // "allergic to nuts, eggs and milk" goes on after the comma
 
-  for (const clause of clauses) {
+  for (const [i, clause] of clauses.entries()) {
     const inDiet = dietOpen;
     dietOpen = false;
     const question = clause.includes("?");
@@ -190,8 +228,9 @@ function parse(text: string, asked: Asked): Understood | null {
 
     let diet: string | null = null;
     const own = dietWords(rest);
-    if (NO_DIET.test(bare) || ALL_EATEN.test(own) || (NOTHING.test(bare) && asked === "breakfast")) diet = "";
-    else if (strong && !TWO_NEGATIVES.test(own)) diet = own;
+    const answersDiet = HAVE_NONE.test(own) ? asked === "breakfast" || asked === "daily" : (NOTHING.test(bare) || NO_WE_DONT.test(own)) && asked === "breakfast";
+    if (NO_DIET.test(bare) || ALL_EATEN.test(own) || answersDiet) diet = "";
+    else if (strong && !TWO_NEGATIVES.test(own) && !eatsNothingNamed(own)) diet = own;
     else if (only(rest, FILLER, FOOD, NO_FOOD, WHO) && hasFood(rest) && (inDiet || /\b(no|not|without|avoid)\b/.test(rest))) diet = own;
 
     if (diet !== null) {
@@ -214,7 +253,7 @@ function parse(text: string, asked: Asked): Understood | null {
       } else if (MEAL.test(clause) && REQUEST.test(clause)) {
         if (/\b(menu|what|what's|whats|which)\b/.test(clause) && !/\btime\b/.test(clause)) out.menu = true;
         else out.person = true;
-      } else if (!only(rest, FILLER)) {
+      } else if (!only(rest, FILLER) && !((i === 0 || asked === "arrival") && asked && only(rest, FILLER, DAY_PART))) {
         if (!maybeDiet(clause, asked)) return null;
         out.person = unsure = true;
       }
@@ -224,6 +263,10 @@ function parse(text: string, asked: Asked): Understood | null {
     const isBreakfast = /\bbreakfast\b/.test(clause);
     const isArrival = /\b(arriv\w*|reach\w*|eta|land|landing|get there|be there|get in|check.?in\w*|coming|come)\b/.test(clause);
     if (isBreakfast && isArrival) return null;
+    if (isBreakfast && /\bdo you\b/.test(clause)) {
+      out.person = true; // "do you serve breakfast at 6?"
+      continue;
+    }
     const arrival = isArrival || (!isBreakfast && asked === "arrival");
     if (!arrival && !isBreakfast && asked !== "breakfast" && asked !== "daily") return null;
     if (diet === null && !only(rest, FILLER, ...(arrival ? [ARRIVAL] : []))) {
@@ -232,12 +275,12 @@ function parse(text: string, asked: Asked): Understood | null {
         continue;
       }
       // Keep the time; a person reads the rest. "We can't have breakfast at 8" is no time to keep.
-      if (arrival || !(hasFood(clause) || DIET_WORD.test(clause) || NEVER_EAT.test(clause))) return null;
+      if (arrival || !(hasFood(clause) || DIET_WORD.test(clause))) return null;
       out.person = unsure = true;
     }
 
     if (arrival) {
-      const at = times.length <= 2 && !out.arrival ? arrivalTime(times, clause) : null;
+      const at = times.length <= 2 && !out.arrival ? arrivalTime(times, clause, whole) : null;
       if (!at) return null;
       out.arrival = at;
     } else {
@@ -251,6 +294,8 @@ function parse(text: string, asked: Asked): Understood | null {
 
   // "No, only pork": not the "no dietary needs" it starts with.
   if (unsure && out.diet === "") delete out.diet;
+  // "No thanks" to "what time would you like breakfast?" may well mean no breakfast.
+  if (asked === "breakfast" && out.diet === "" && !out.breakfast && POLITE_NO.test(normalize(text))) return { person: true };
   // "Yes, 9 AM": the same time or a new one? A person reads it.
   if (out.daily !== undefined && out.breakfast) return null;
   return Object.keys(out).length ? out : null;

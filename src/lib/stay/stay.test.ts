@@ -81,6 +81,13 @@ describe("breakfast", () => {
     expect(row().dietary_needs).toBe("allergic to nuts; no eggs");
   });
 
+  it.each(["No breakfast please", "I don't eat breakfast"])("no breakfast wanted (%s): a person hears it, nothing is stored or asked", async (text) => {
+    asked("breakfast", { check_out: "2027-01-11" });
+    expect(await say(text)).toMatchObject({ status: "needs_person", request: { text: `Asks: "${text}"` } });
+    expect(row()).toMatchObject({ breakfast_time: null, dietary_needs: null });
+    expect(meta.sent).toEqual([]);
+  });
+
   it("nothing they can't eat is no dietary need", async () => {
     asked("breakfast", { check_out: "2027-01-11" });
     expect(await say("There's nothing we can't eat, 8 please")).toMatchObject({ status: "handled", request: { text: "Breakfast at 8 AM on Sat 9 January, no dietary needs" } });
