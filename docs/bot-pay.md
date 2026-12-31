@@ -155,12 +155,16 @@ whatever the AI answered. The check knows English only: an answer in another lan
 ## Try it locally
 
 `node src/lib/site-booking/dev-server.test-helper.mjs` starts `next dev` with an in-memory database, a fake Meta and a stand-in for the
-four calls. Any other host is refused, so no real call leaves the computer. The AI is off there.
+four calls. Any other host is refused, so no real call leaves the computer. It prints "dev-server: ready" once everything is compiled.
+The AI is off; `AI=1` in front turns on a stand-in that answers what `/_ai` tells it (the real model is never called).
 
 ```
 curl -s localhost:4010/_say -d '{"text":"8 to 10 January"}'      # a signed webhook; shows what the guest got
 curl -s localhost:4010/_say -d '{"button":"Entire House"}'
 curl -s localhost:4010/_pay -d '{"bookingId":"ARC-…","times":2}' # pays, and reports it twice
 curl -s localhost:4010/_site -d '{"taken":["2027-01-08"]}'       # also "next":["timeout"], "down":true
+curl -s localhost:4010/_ai -d '{"intent":"answer","reply":"Yes, there is Wi-Fi."}'  # with AI=1; "fail":true = down
+curl -s localhost:4010/_clock -d '{"now":"2027-01-07T10:05:00Z"}' # moves the time; '{}' = the real time
+curl -s localhost:4010/_cron -d '{}'                             # sends the stay messages that are due at that time
 curl -s localhost:4010/_sent                                     # every message Meta received
 ```
