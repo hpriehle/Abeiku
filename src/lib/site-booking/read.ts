@@ -1,6 +1,6 @@
 // Reads dates, guests and the guest's intent out of a typed message, without AI. Ghana time = UTC.
 
-import { addDays } from "@/lib/bookings/calendar-view";
+import { addDays, nightsBetween } from "@/lib/bookings/calendar-view";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -44,6 +44,15 @@ function nextDay(date: string, day: number): string | null {
   return null;
 }
 
+/**
+ * The days are the wrong way round: "10 to 8 January". Only one month named: a stay goes on into the next month
+ * only when it is short ("30 to 2 February"). Both named: nearly a year apart means the same.
+ */
+function swapped(checkIn: string, checkOut: string, oneMonth: boolean): boolean {
+  const wraps = oneMonth && checkOut.slice(8) <= checkIn.slice(8);
+  return nightsBetween(checkIn, checkOut) > (wraps ? 10 : 300);
+}
+
 /** Days without a month: "15th to 18th", "from the 15th"; and "8 to 10" or "8" when we just asked. */
 function readDaysOnly(input: string, asked: boolean): number[] {
   const text = input.toLowerCase().replace(/[–—]/g, "-").replace(/\bthe\b/g, " ");
@@ -72,6 +81,7 @@ export function readDates(input: string, today: string, asked = false): DatesRea
   /** Without a month: the first such day after the one before it. */
   type Found = { y?: number; m?: number; d: number };
   const found: Found[] = [];
+  let oneMonth = false;
   const year = (y?: string) => (y ? Number(y.length === 2 ? `20${y}` : y) : undefined);
 
   const pattern = new RegExp(
@@ -92,6 +102,7 @@ export function readDates(input: string, today: string, asked = false): DatesRea
     else if (g[8]) found.push({ m: Number(g[9]), d: Number(g[8]) });
     else if (g[10]) {
       const end = month(g[12]);
+      oneMonth = true;
       // "30 to 2 February" starts the month before.
       const start = Number(g[10]) <= Number(g[11]) ? end : end === 1 ? 12 : end - 1;
       found.push({ y: year(g[13]) && year(g[13])! - (start > end ? 1 : 0), m: start, d: Number(g[10]) }, { y: year(g[13]), m: end, d: Number(g[11]) });
@@ -108,14 +119,17 @@ export function readDates(input: string, today: string, asked = false): DatesRea
     // "8 January to 10 January 2027": the year belongs to both, one earlier when the stay crosses New Year.
     if (b?.y && !a.y) a.y = a.m > b.m! ? b.y - 1 : b.y;
     checkIn = a.y ? isoDate(a.y, a.m, a.d) : comingDay(a.m, a.d, today);
-    if (!checkIn) return null;
+    // "31 to 30 March": there is no 31 February to start on.
+    if (!checkIn) return oneMonth && a.d > b!.d ? "order" : null;
     if (b) {
+      oneMonth ||= !b.m;
       checkOut = !b.m ? nextDay(checkIn, b.d) : b.y ? isoDate(b.y, b.m, b.d) : comingDay(b.m, b.d, checkIn);
       if (!checkOut) return null;
     }
   } else if (days.length) {
     checkIn = nextDay(addDays(today, -1), days[0]);
     if (checkIn && days[1]) checkOut = nextDay(checkIn, days[1]);
+    oneMonth = true;
   } else {
     const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
     const coming = (day: number, from: string) => addDays(from, (day - weekday(from) + 7) % 7);
@@ -133,6 +147,7 @@ export function readDates(input: string, today: string, asked = false): DatesRea
     }
   }
   if (!checkIn) return null;
+  if (checkOut && swapped(checkIn, checkOut, oneMonth)) return "order";
   if (checkIn < today) return "past";
   const nights = checkOut ? null : readNights(text);
   if (nights) checkOut = addDays(checkIn, nights);
@@ -140,10 +155,19 @@ export function readDates(input: string, today: string, asked = false): DatesRea
   return checkOut ? { checkIn, checkOut } : { checkIn };
 }
 
+/** "Until the 10th", when the check-in is known. */
+export function readUntil(input: string, checkIn: string): string | null {
+  if (/\b(?:from|arriv\w*)\b/i.test(input)) return null;
+  const read = readDates(input, addDays(checkIn, 1), true);
+  if (!read || typeof read === "string" || read.checkOut) return read === "order" ? read : null;
+  const oneMonth = !new RegExp(`\\b${M}|\\d[/.-]\\d`, "i").test(input);
+  return swapped(checkIn, read.checkIn, oneMonth) ? "order" : read.checkIn;
+}
+
 /** "2 nights", "a week"; a bare number only when we asked. */
 export function readNights(input: string, asked = false): number | null {
   const text = input.toLowerCase();
-  const m = new RegExp(`\\b${N} (?:more )?(night|week)`).exec(text) ?? (asked ? new RegExp(`^\\W*${N}\\W*$`).exec(text) : null);
+  const m = new RegExp(`\\b${N} (?:more )?(night|week)`).exec(text) ?? (asked ? new RegExp(`^\\W*(?:for )?${N}\\W*$`).exec(text) : null);
   const n = m ? count(m[1]) * (m[2] === "week" ? 7 : 1) : 0;
   return n > 0 ? n : null;
 }
@@ -158,8 +182,14 @@ export function readGuests(input: string, asked = false): number | null {
   if (family) return count(family[1] ?? family[2]) || null;
   if (/\b(?:just|only) me\b|\bmyself\b|\balone\b/.test(text)) return 1;
   if (/\bcouple\b|\bme and my (?:wife|husband|partner|girlfriend|boyfriend|friend)\b|\bmy (?:wife|husband|partner|girlfriend|boyfriend) and (?:i|me)\b/.test(text)) return 2;
-  const bare = asked ? new RegExp(`^\\W*(?:we(?:'re| are) |about |around )?${N}\\W*$`).exec(text) : null;
+  const bare = asked ? new RegExp(`^\\W*(?:we(?:'re| are) |for |about |around )?${N}\\W*$`).exec(text) : null;
   return bare ? count(bare[1]) || null : null;
+}
+
+/** "8 to 10 January for 2": only next to dates or a wish to book, "dinner for 2" says nothing about the stay. */
+export function readFor(input: string): number | null {
+  const m = new RegExp(`\\bfor (\\d{1,2}|${NUMBERS.slice(1).join("|")})(?=\\s*$|\\s*[.,!?;](?!\\s*\\d)|\\s+(?:please|pls|thanks|thank|from|on|arriving)\\b)`).exec(input.toLowerCase());
+  return m ? count(m[1]) || null : null;
 }
 
 /** 1, 2 or 3 (3 = Entire House); a bare number only when we just showed the options. */
@@ -179,6 +209,18 @@ export function readName(input: string): string | null {
 
 export type Intent = "paid" | "cancel" | "change" | "link" | "momo" | "card" | "person" | "rooms" | "price" | "book" | "greeting" | "thanks" | "yes" | "no";
 
+// Around the way to pay these change nothing: "can I pay by card instead?".
+const AROUND_METHOD = new Set(
+  "hi hello please pls ok okay yes sorry actually can could may i i'd i'll we we'd we'll would will want like prefer need to pay payment paying by with via using use through on the a my instead rather now it let me change switch method send link new do".split(" ")
+);
+
+/** The way to pay when the message says nothing else; only while a payment is being made. */
+export function readMethod(input: string): "momo" | "card" | null {
+  const left = (input.toLowerCase().replace(/[’`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? []).filter((word) => !AROUND_METHOD.has(word)).join(" ");
+  if (/^(?:momo|mobile money|ghana(?:ian)? card)$/.test(left)) return "momo";
+  return /^(?:(?:visa|master|mastercard|amex|credit|debit|bank|other|another|foreign|international) )?cards?$|^(?:visa|mastercard|amex)$/.test(left) ? "card" : null;
+}
+
 /** The guest's intent when the words leave no doubt; null = let the AI read it. */
 export function readIntent(input: string): Intent | null {
   const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
@@ -191,8 +233,10 @@ export function readIntent(input: string): Intent | null {
   if (/\b(?:change|move|switch|different|other|new|postpone|reschedule)\b.*\b(?:dates?|days?|booking|reservation|rooms?|option|stay)\b|\breschedule\b|\bpostpone\b/.test(text)) return "change";
   if (/^(?:(?:hi|hello|hey|please|ok(?:ay)?)\W+)*(?:how (?:do|can|should) i|where (?:do|can) i|can i|i(?:'d| would)? (?:want|like|need|am ready)(?: to)?|i'm ready to|ready to|let me)\s+(?:make (?:the |a |my )?payment|pay)\b/.test(text) && !/\b(?:when|arriv\w*|later|cash|there|after|before|until|half|part|deposit|instal\w*)\b/.test(text)) return "link";
   if (/\b(?:send|resend|share|need|where|lost|open|new|another)\b.*\blink\b|\blink\b.*\b(?:again|not work|doesn't work|expired|broken)/.test(text)) return "link";
-  if (!question && /\bmomo\b|\bmobile money\b|\bghana(?:ian)? card\b/.test(text)) return "momo";
-  if (!question && /\b(?:visa|mastercard|amex|credit card|debit card|other card|another card|foreign card|international card)\b/.test(text)) return "card";
+  // "I don't have momo", "momo or card" choose nothing.
+  const refused = /\b(?:not|never|or)\b|n't\b/.test(text);
+  if (!question && !refused && /\bmomo\b|\bmobile money\b|\bghana(?:ian)? card\b/.test(text)) return "momo";
+  if (!question && !refused && /\b(?:visa|mastercard|amex|credit card|debit card|other card|another card|foreign card|international card)\b/.test(text)) return "card";
   if (/\bhow much\b|\bprices?\b|\brates?\b|\bcost\b/.test(text)) return "price";
   if (/^(?:show me |see |view |i want to see )?(?:the |your )?(?:rooms?|photos?|pictures?)\W*$|\b(?:photos?|pictures?) of\b/.test(text)) return "rooms";
   if (!negated && /^(?:i(?:'d| would) (?:like|love) to |i want to |i wanna |can i |could i |please |let's )?(?:book|reserve|make a (?:booking|reservation))\b|\b(?:want|like|love) to (?:book|reserve|make a (?:booking|reservation))\b/.test(text)) return "book";

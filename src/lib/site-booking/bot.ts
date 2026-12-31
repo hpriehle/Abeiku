@@ -21,7 +21,7 @@ import {
 } from "@/lib/whatsapp/tracked-client";
 import type { ButtonAction, Conversation, ConversationContext, ConversationStep, WhatsAppMessage } from "@/lib/whatsapp/types";
 import { siteAvailability, siteCancel, siteHold, siteStatus, type HoldReply, type HoldRequest, type PayMethod, type SiteStatus, type Tier } from "./api";
-import { isoDate, readDates, readGuests, readIntent, readName, readNights, readRooms, type Dates, type Intent } from "./read";
+import { isoDate, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readUntil, type Dates, type Intent } from "./read";
 import { B, isDown, money, T } from "./texts";
 
 /** Only a person can take this further. The guest has been told so. */
@@ -49,7 +49,7 @@ interface Draft {
   /** The options last read from the site, for these dates. */
   tiers?: Tier[];
   name?: string;
-  /** One key per attempt: `of` is what it was made for, another choice gets another key. */
+  /** One key per attempt, plus the way to pay: `of` is what it was made for, another choice gets another key. */
   attempt?: { key: string; of: string };
   /** The unpaid hold with a live pay link. */
   hold?: Hold;
@@ -278,6 +278,9 @@ interface Found {
 async function onText(t: Turn): Promise<Result> {
   const { d, text } = t;
   const intent = readIntent(text);
+  // Before the rest: "I want to pay by card" also asks for the link.
+  const method = d.ask === "method" || d.hold ? readMethod(text) : null;
+  if (method) return hold(t, method);
   // These mean the same whatever we asked.
   if (intent && ["paid", "cancel", "person", "link"].includes(intent)) return act(t, intent);
 
@@ -309,10 +312,14 @@ async function onText(t: Turn): Promise<Result> {
   }
   // "Until the 10th" answers how many nights.
   if (d.ask === "nights" && d.checkIn && !found.dates?.checkOut) {
-    const until = readDates(text, addDays(d.checkIn, 1), true);
-    if (until && typeof until === "object" && !until.checkOut && !/\b(?:from|arriv\w*)\b/i.test(text)) found.dates = { checkIn: d.checkIn, checkOut: until.checkIn };
+    const until = readUntil(text, d.checkIn);
+    if (until === "order") {
+      d.ask = "dates";
+      return askDates(t, T.datesOrder);
+    }
+    if (until) found.dates = { checkIn: d.checkIn, checkOut: until };
   }
-  found.guests = readGuests(text, d.ask === "guests") ?? undefined;
+  found.guests = readGuests(text, d.ask === "guests") ?? (dates || intent === "book" ? readFor(text) : null) ?? undefined;
   found.rooms = readRooms(text, d.ask === "option") ?? undefined;
   // A question that only mentions guests or rooms ("does 1 room have a bath?") is not a choice.
   if (!found.dates && text.includes("?")) found.guests = found.rooms = undefined;
@@ -575,17 +582,20 @@ const TOPICS = [
  * shortcut: the word check knows English only, so an answer in another language goes to a person too.
  */
 export function safeReply(reply: string, facts: string, question = ""): string | null {
+  // Digits and words inside a link are no facts.
+  const LINK = /https?:\/\/\S+|www\.\S+/gi;
+  const told = facts.replace(LINK, " ");
   const text = reply.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "").replace(/[ \t]+/g, " ").trim();
   const known = facts.toLowerCase();
   const lower = text.toLowerCase();
   if (!text || text.length > 700) return null;
-  if ([...text.matchAll(/\d+/g)].some(([n]) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(facts))) return null;
-  if ([...lower.matchAll(/https?:\/\/\S+|www\.\S+/g)].some(([url]) => !known.includes(url.replace(/[).,]+$/, "")))) return null;
+  if ([...text.replace(LINK, " ").matchAll(/\d+/g)].some(([n]) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(told))) return null;
+  if ([...lower.matchAll(LINK)].some(([url]) => !known.includes(url.replace(/[).,]+$/, "")))) return null;
   if (/ghs|gh₵|₵|[$€£]|\bcedis?\b|\bdollars?\b|discount|refund|\bavailab|\bvacan|\bsold out\b|\btaken\b|\bbooked\b|\breserved\b|\bconfirmed\b|\bfree\b|\bopen\b|disponib|réserv|\bpassword\b|mot de passe|stripe|paystack|just reply|reply here|tell me here/.test(lower)) return null;
   const asked = `${question.toLowerCase()} ${lower}`;
-  if (TOPICS.some((topic) => topic.test(asked) && !topic.test(known))) return null;
-  const given = new Set(words(facts).map(stem));
-  const telling = words(text).filter((word) => !PLAIN.has(word));
+  if (TOPICS.some((topic) => topic.test(asked) && !topic.test(told.toLowerCase()))) return null;
+  const given = new Set(words(told).map(stem));
+  const telling = words(text.replace(LINK, " ")).filter((word) => !PLAIN.has(word));
   // "Yes, you can." says nothing we can check.
   return telling.length && telling.every((word) => given.has(stem(word))) ? text : null;
 }
@@ -646,8 +656,12 @@ async function agreed(t: Turn): Promise<Result> {
 
 async function askMethod(t: Turn) {
   t.d.ask = "method";
+  // Made with the question, so that two taps on its button send the same key and get the same hold.
+  if (t.d.attempt?.of !== detailsOf(t)) t.d.attempt = { key: crypto.randomUUID(), of: detailsOf(t) };
   return say(t, T.method, [button(`site_momo_${choiceOf(t.d)}`, B.momo), button(`site_card_${choiceOf(t.d)}`, B.card)]);
 }
+
+const detailsOf = ({ d, phone }: Turn) => JSON.stringify([d.rooms, d.checkIn, d.checkOut, d.name, d.guests, phone]);
 
 async function hold(t: Turn, method: PayMethod): Promise<Result> {
   const { d } = t;
@@ -656,21 +670,29 @@ async function hold(t: Turn, method: PayMethod): Promise<Result> {
 
   const { rooms, checkIn, checkOut, name, guests } = d as Required<Draft>;
   const request: HoldRequest = { rooms, checkIn, checkOut, name, phone: t.phone, guests, method };
-  const of = JSON.stringify(request);
-  const before = d.hold;
+  let before = d.hold;
   const agreedTotal = d.tiers?.find((tier) => tier.rooms === rooms)?.totalGhs;
 
-  const attempt = async () => {
-    if (d.attempt?.of !== of) d.attempt = { key: crypto.randomUUID(), of };
+  if (d.attempt?.of !== detailsOf(t)) {
+    d.attempt = { key: crypto.randomUUID(), of: detailsOf(t) };
     // Stored before the call: after a crash or a timeout the next try sends the same key.
     await save(t);
-    return siteHold(d.attempt.key, request);
-  };
+  }
+  const attempt = d.attempt;
+  const send = () => siteHold(`${attempt.key}-${method}`, request);
   await funnel(t, "payment_initiated");
-  let res = await attempt();
+  let res = await send();
   if (!res.ok && (res.code === "key_conflict" || (res.code === "key_used" && !paidStatus(res.status)))) {
-    d.attempt = undefined;
-    res = await attempt();
+    // Not a random one: a second tap, or a try after a crash, must come to the same new key.
+    attempt.key += "n";
+    res = await send();
+  }
+
+  // Another tap may have got its link while the site was busy with this one.
+  const stored = ((await getConversation(t.hotel.id, t.phone))?.context as { site?: Draft } | undefined)?.site?.hold;
+  if (stored && stored.bookingId !== before?.bookingId) {
+    if (!res.ok) return;
+    before = stored;
   }
 
   if (res.ok) {
@@ -678,7 +700,10 @@ async function hold(t: Turn, method: PayMethod): Promise<Result> {
     const { bookingId, totalGhs, payUrl, currency, amount, expiresAt } = res.hold;
     d.hold = { bookingId, totalGhs, payUrl, currency, amount, expiresAt, rooms, checkIn, checkOut, name, guests, method };
     d.ask = undefined;
-    return payLink(t, agreedTotal && totalGhs && agreedTotal !== totalGhs ? T.priceChanged(totalGhs) : "");
+    if (!(await claimLink(t))) return;
+    // A Mobile Money page can still take money after its hold is gone.
+    const replaced = before && before.bookingId !== bookingId ? T.oldLink : "";
+    return payLink(t, replaced + (agreedTotal && totalGhs && agreedTotal !== totalGhs ? T.priceChanged(totalGhs) : ""));
   }
 
   if ((res.code === "already_paid" || res.code === "key_used") && res.bookingId) {
@@ -694,6 +719,21 @@ async function hold(t: Turn, method: PayMethod): Promise<Result> {
   if (res.code === "rate_limited") return say(t, T.tooManyTries);
   if (res.code === "replaced") return void (await sendText(t.phone, T.replaced)); // the newer request owns the draft
   return person(t, T.holdDown, `No payment link (${isDown(res) ? "the site did not answer" : "the site refused the details"}: ${res.code}). ${what(request)}, ${guests} guests, ${name}`);
+}
+
+/** Stores the new hold unless another tap already did: only one of them sends the link. */
+async function claimLink(t: Turn): Promise<boolean> {
+  const id = "context->site->hold->>bookingId";
+  const { data, error } = await supabase
+    .from("conversations")
+    .update({ step: "payment_pending", context: { ...t.conversation.context, site: t.d }, updated_at: new Date().toISOString() })
+    .eq("hotel_id", t.hotel.id)
+    .eq("phone", t.phone)
+    .or(`${id}.is.null,${id}.neq.${t.d.hold!.bookingId}`)
+    .select("id");
+  // Twice the same link is better than none.
+  if (error) console.error("[site-booking] claiming the link:", error.message);
+  return !!error || data.length > 0;
 }
 
 const paidStatus = (s?: SiteStatus) => s === "confirmed" || s === "paid_not_confirmed";

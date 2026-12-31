@@ -28,7 +28,8 @@ const OPS: Record<string, (a: string, b: string) => boolean> = {
 function matches(row: Row, column: string, condition: string): boolean {
   if (condition.startsWith("not.")) return !matches(row, column, condition.slice(4));
   const [op, value] = [condition.slice(0, condition.indexOf(".")), condition.slice(condition.indexOf(".") + 1)];
-  const cell = row[column] ?? null;
+  const path = column.split(/->>?/);
+  const cell = path.reduce<unknown>((value, key) => (value as Row | null)?.[key], row) ?? null;
   if (op === "is") return value === "null" ? cell === null : String(cell) === value;
   if (cell === null) return false;
   if (op === "in") return value.slice(1, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(String(cell));
@@ -40,12 +41,15 @@ async function database(url: URL, request: Request): Promise<Response> {
   const table = url.pathname.replace("/rest/v1/", "");
   if (table.startsWith("rpc/")) return json(null);
   const rows = (tables[table] ??= []);
+  // Read first: finding and changing the rows is one step, as in a real database.
+  const body = ["POST", "PATCH"].includes(request.method) ? await request.json() : undefined;
   const prefer = request.headers.get("prefer") ?? "";
   const filters = [...url.searchParams].filter(([k]) => !["select", "order", "limit", "offset", "on_conflict", "columns", "or"].includes(k));
-  let hit = rows.filter((r) => filters.every(([k, v]) => matches(r, k, v)));
+  // Only the plain form "(a.is.null,b.neq.x)"; elsewhere `or` stays ignored.
+  const either = [...(url.searchParams.get("or") ?? "").matchAll(/([\w>-]+->>\w+)\.((?:is|neq|eq)\.[^,)]+)/g)];
+  let hit = rows.filter((r) => filters.every(([k, v]) => matches(r, k, v)) && (!either.length || either.some(([, k, v]) => matches(r, k, v))));
 
   if (request.method === "POST") {
-    const body = await request.json();
     hit = [];
     for (const row of Array.isArray(body) ? body : [body]) {
       const made: Row = { id: randomUUID(), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...DEFAULTS[table], ...row };
@@ -58,8 +62,7 @@ async function database(url: URL, request: Request): Promise<Response> {
       hit.push(made);
     }
   } else if (request.method === "PATCH") {
-    const patch = await request.json();
-    hit.forEach((r) => Object.assign(r, patch));
+    hit.forEach((r) => Object.assign(r, body));
   } else if (request.method === "DELETE") {
     tables[table] = rows.filter((r) => !hit.includes(r));
   }

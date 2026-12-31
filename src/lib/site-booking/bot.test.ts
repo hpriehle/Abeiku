@@ -129,10 +129,33 @@ describe("booking in the chat", { timeout: 20_000 }, () => {
     expect(await say("Can I book the entire house for 4 people from 8th to 10th January?")).toBe("What name should the booking be under?");
     expect(await say("my name is Kofi Asante")).toMatch(/^Entire House, Fri 8 to Sun 10 January, 4 guests, for Kofi Asante\./);
     expect(await say("yes please")).toContain("How would you like to pay?");
-    expect(await say("card")).toContain("How would you like to pay?");
+    expect(await say("card or momo, what is better")).toContain("How would you like to pay?");
     expect(await say("momo")).toContain("held for you");
   });
 
+  it("days the wrong way round are asked again, never a month", async () => {
+    await say("book");
+    for (const text of ["10 to 8 January", "15 to 8 January", "10 to 8"]) expect(await say(text)).toContain("Checkout has to be after check-in. What dates would you like to stay?");
+    expect(await say("8 to 10 January")).toBe("How many guests will stay?");
+  });
+  it("until a day before the arrival is asked again too", async () => {
+    await say("arriving 10 January");
+    expect(await say("until the 8th")).toContain("Checkout has to be after check-in.");
+  });
+  it.each([["I want to book 8 to 10 January for 2", "2"], ["I want to book 5th to 7th February for 6", "6"]])("%s: the guests are not asked again", async (text, guests) => {
+    expect(await say(text)).toContain("Which would you like?");
+    expect(draft().guests).toBe(Number(guests));
+  });
+  it("for 2, asked for the nights: nights", async () => {
+    await say("arriving 8 January");
+    expect(await say("for 2")).toBe("How many guests will stay?");
+    expect(draft()).toMatchObject({ checkOut: "2027-01-10" });
+  });
+  it("dinner for 4 changes nothing about a held stay", async () => {
+    await toHold();
+    await say("dinner for 4 please");
+    expect(site.bookings.map((b) => b.status)).toEqual(["hold"]);
+  });
   it("arrival day only: asks for the nights", async () => {
     await say("book");
     expect(await say("January 8")).toBe("Arriving Fri 8 January. How many nights would you like to stay?");
@@ -295,8 +318,29 @@ describe("changing and cancelling", () => {
   });
   it("another way to pay: the new link replaces the old one", async () => {
     await toHold();
-    expect(await say("visa card")).toContain("US$258.06");
+    expect(await say("visa card")).toMatch(/^Please don't use the old payment link\. Entire House, .*US\$258\.06/);
     expect(site.bookings.map((b) => b.status)).toEqual(["released", "hold"]);
+  });
+  it.each(["card", "Card", "I want to pay by card", "Can I pay by card instead?"])("with a MoMo link open, %s → the card link, the old one is called off", async (text) => {
+    await toHold();
+    const { out, needs } = await ask(text);
+    const [old, now] = site.bookings;
+    expect(needs).toBeUndefined();
+    expect(out).toEqual([`Please don't use the old payment link. Entire House, Fri 8 to Sun 10 January is held for you for 30 minutes. The amount to pay is US$258.06. We'll write to you here once the payment arrives. <${now.payUrl}>`]);
+    expect([old.status, now.status, now.method]).toEqual(["released", "hold", "card"]);
+    // The same way again is the same link, and back to MoMo is another new one.
+    expect(await say("card")).toMatch(/^Entire House/);
+    expect(await tap("MoMo or Ghana card")).toMatch(/^Please don't use the old payment link\. .*GH₵4,000/);
+    expect(site.bookings.map((b) => b.status)).toEqual(["released", "released", "hold"]);
+  });
+  it("card at the question how to pay: the card link, nothing to warn about", async () => {
+    await toPayment();
+    expect(await say("card")).toMatch(/^Entire House.*US\$258\.06/);
+  });
+  it("a declined card is no choice", async () => {
+    await toHold();
+    expect((await ask("my card was declined")).needs).toMatchObject({ kind: "needs_person" });
+    expect(site.bookings).toHaveLength(1);
   });
   it("came back from the pay page unpaid: the old link is not sent again", async () => {
     const b = await toHold();
@@ -346,6 +390,35 @@ describe("the site's error codes", { timeout: 20_000 }, () => {
     const { out, needs } = await press("MoMo or Ghana card");
     expect(out).toEqual(["We couldn't get your payment link ready. A person from our team will write to you here."]);
     expect(needs).toMatchObject({ kind: "needs_person" });
+    expect(await tap("MoMo or Ghana card")).toContain("held for you");
+    expect(new Set(keys()).size).toBe(1);
+  });
+  it("double tap: one hold, one link", async () => {
+    await toPayment();
+    const from = meta.sent.length;
+    await Promise.all([press("MoMo or Ghana card"), press("MoMo or Ghana card")]);
+    expect(site.bookings.map((b) => b.status)).toEqual(["hold"]);
+    expect(meta.sent.slice(from).map(shown)).toEqual([expect.stringContaining(site.bookings[0].payUrl)]);
+    expect(draft()).toMatchObject({ hold: { bookingId: site.bookings[0].bookingId } });
+  });
+  it("double tap on the other way to pay: one new hold, one link", async () => {
+    await toHold();
+    const from = meta.sent.length;
+    await Promise.all([press("Other card"), press("Other card")]);
+    expect(site.bookings.map((b) => b.status)).toEqual(["released", "hold"]);
+    expect(meta.sent.slice(from).map(shown)).toEqual([expect.stringMatching(/^Please don't use the old payment link/)]);
+  });
+  it("double tap back to a way used before: still one hold and one link", async () => {
+    await toHold();
+    await tap("Other card");
+    const from = meta.sent.length;
+    await Promise.all([press("MoMo or Ghana card"), press("MoMo or Ghana card")]);
+    expect(site.bookings.map((b) => b.status)).toEqual(["released", "released", "hold"]);
+    expect(meta.sent.slice(from)).toHaveLength(1);
+  });
+  it("still busy: waits for the same key", async () => {
+    await toPayment();
+    site.next = ["in_progress", "in_progress"];
     expect(await tap("MoMo or Ghana card")).toContain("held for you");
     expect(new Set(keys()).size).toBe(1);
   });
@@ -507,6 +580,14 @@ describe("questions and free text", () => {
     expect(safeReply("Check-in is from 3 PM. 😀", FACTS)).toBe("Check-in is from 3 PM.");
     expect(safeReply("Yes, there is a rain shower and Wi-Fi.", FACTS)).not.toBeNull();
     expect(safeReply("Yes, 2 guests can use the room.", FACTS, "Can I bring my dog?")).toBeNull();
+  });
+  it("safeReply: a link's digits and words are no facts", () => {
+    const facts = `${FACTS} Here's how to find us: https://maps.app.goo.gl/9zerxQJ4aBhSL2n48`;
+    expect(safeReply("Yes, you can check in at 9.", facts)).toBeNull();
+    expect(safeReply("Yes, we have a goo app.", facts)).toBeNull();
+    expect(safeReply("Find us here: https://maps.app.goo.gl/9zerxQJ4aBhSL2n48", facts)).toBeNull();
+    expect(safeReply("Check-in is from 3 PM. How to find us: https://maps.app.goo.gl/9zerxQJ4aBhSL2n48", facts)).not.toBeNull();
+    expect(safeReply("Check-in is from 3 PM. https://maps.app.goo.gl/other", facts)).toBeNull();
   });
   it("breakfast hours and house notes are facts once filled in, the wifi password never", async () => {
     answers("answer", "Breakfast is from 7 to 10 AM.");

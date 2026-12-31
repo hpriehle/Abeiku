@@ -23,8 +23,9 @@ Confirmed" before any payment. "You're booked" also needs `LIFECYCLE_CRON_ENABLE
    `POST /api/public/referral/aracuya/booking`. A repeated report changes nothing. Site bookings with a phone get the same.
 4. If the guest says "I paid" first, the bot asks the site. `confirmed` is recorded exactly like the report.
 
-State is in `conversations.context.site`. Each attempt has one idempotency key, stored before the call; the same details use the
-same key again, other details or `key_used` get a new one. Changing dates, guests or rooms, and cancelling, release the hold first.
+State is in `conversations.context.site`. Each attempt has one idempotency key, stored with the question how to pay; the same
+details and way to pay use the same key again, so a double tap gets one hold and one link. Other details or `key_used` get a new one.
+Another way to pay (button, or words like "card") replaces the hold and says not to use the old link. Changing dates, guests or rooms, and cancelling, release the hold first.
 Ended holds are remembered (the last 3): their Mobile Money page may still take money, and "I paid" then finds it.
 
 The report's `source` (`whatsapp_bot` or null) is kept in `referral_booking_events.payload`. `bookings.source` stays
@@ -50,7 +51,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 
 | Code | The guest | Person |
 |---|---|---|
-| no answer, `upstream`, `in_progress` | the same key is sent once more; then "couldn't get your payment link ready" | yes |
+| no answer, `upstream`, `in_progress` | the same key is sent once more (up to 5 times while `in_progress`); then "couldn't get your payment link ready" | yes |
 | `unauthorized`, `not_configured`, `invalid` (hold) | "couldn't get your payment link ready" | yes |
 | `invalid` (dates) | up to 30 nights, up to 18 months ahead | |
 | `sold_out` | just taken, other dates offered | |
@@ -94,6 +95,7 @@ The guest has been told a person will answer. `reason` is for staff and can hold
 - What would you like to change? [Dates] [Guests] [Cancel]
 - How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars. [MoMo or Ghana card] [Other card]
 - {Entire House, Fri 8 to Sun 10 January} is held for you for {30} minutes. The amount to pay is {GH₵4,000}. We'll write to you here once the payment arrives. [Pay now]
+- Please don't use the old payment link. *(in front of the text above, when another way to pay replaces a link)*
 - The price has changed since we last checked: the total is now {GH₵4,200}. *(in front of the text above)*
 
 **After the pay link**

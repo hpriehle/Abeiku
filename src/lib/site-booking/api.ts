@@ -87,17 +87,17 @@ export async function siteAvailability(checkIn: string, checkOut: string): Promi
   return { ok: true, tiers };
 }
 
-/** Holds the dates. Sends the same key a second time when the first try gave no clear answer. */
+/** Holds the dates. Sends the same key a second time when the first try gave no clear answer, and waits for one that is still busy (a double tap). */
 export async function siteHold(key: string, request: HoldRequest): Promise<SiteAnswer<{ hold: HoldReply }>> {
   const send = () => call("hold", { idempotency_key: key, ...request });
   let res = await send();
-  if (!res.ok && TRY_AGAIN.includes(res.code)) {
+  for (let tries = 1; !res.ok && TRY_AGAIN.includes(res.code) && tries <= (res.code === "in_progress" ? 5 : 1); tries++) {
     await new Promise((r) => setTimeout(r, RETRY_AFTER_MS));
     res = await send();
   }
   if (!res.ok) return res;
   const h = res.data as unknown as HoldReply;
-  const usable = /^https:\/\//.test(h.payUrl) && positive(h.amount) && !!h.currency && !!h.bookingId && !Number.isNaN(Date.parse(h.expiresAt));
+  const usable = /^https:\/\//.test(h.payUrl) && positive(h.amount) && !!h.currency && /^[\w-]+$/.test(h.bookingId) && !Number.isNaN(Date.parse(h.expiresAt));
   if (!usable) {
     console.error("[site-booking] hold: the answer is missing fields");
     return { ok: false, code: "down" };

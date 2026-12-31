@@ -42,6 +42,7 @@ export const T = {
   method: "How would you like to pay? Mobile Money and Ghana cards are charged in cedis, other cards in US dollars.",
   pay: (what: string, amount: string, minutes: number) =>
     `${what} is held for you for ${minutes} minute${minutes === 1 ? "" : "s"}. The amount to pay is ${amount}. We'll write to you here once the payment arrives.`,
+  oldLink: "Please don't use the old payment link. ",
   priceChanged: (total: number) => `The price has changed since we last checked: the total is now ${money(total)}. `,
 
   // After the pay link

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readDates, readGuests, readIntent, readName, readNights, readRooms } from "./read";
+import { readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readUntil } from "./read";
 
 const TODAY = "2027-01-02"; // a Saturday
 const range = (from: string, to?: string) => (to ? { checkIn: from, checkOut: to } : { checkIn: from });
@@ -39,6 +39,17 @@ describe("readDates", () => {
     ["next weekend", range("2027-01-08", "2027-01-10")],
     ["8 January 2026", "past"],
     ["10/01/2027 to 8/01/2027", "order"],
+    ["10 to 8 January", "order"],
+    ["15 to 8 January", "order"],
+    ["10 to 8 January 2027", "order"],
+    ["31 to 30 March", "order"],
+    ["8 to 8 January", "order"],
+    ["January 10 to 8", "order"],
+    ["10 January to the 8th", "order"],
+    ["10 January to 8 January", "order"],
+    ["10 February to 8 January 2027", "order"],
+    ["15th to 8th", "order"],
+    ["8 to 10 January for 2", range("2027-01-08", "2027-01-10")],
     ["31 February", null],
     ["2 people", null],
     ["may I ask something?", null],
@@ -52,8 +63,25 @@ describe("readDates", () => {
     expect(readDates("8th", TODAY, true)).toEqual(range("2027-01-08"));
     expect(readDates("the 8", TODAY, true)).toEqual(range("2027-01-08"));
     expect(readDates("2 people", TODAY, true)).toBeNull();
+    expect(readDates("10 to 8", TODAY, true)).toBe("order");
     expect(readDates("30 to 1", TODAY, true)).toEqual(range("2027-01-30", "2027-02-01"));
   });
+});
+
+it("until a day, with the check-in known", () => {
+  expect(["until the 12th", "to 12 January", "8th", "8 January", "till 8 February", "from the 12th", "two"].map((t) => readUntil(t, "2027-01-10"))).toEqual(["2027-01-12", "2027-01-12", "order", "order", "2027-02-08", null, null]);
+  expect(readUntil("the 2nd", "2027-01-30")).toBe("2027-02-02");
+});
+
+it("for N: guests, not nights, dates or times", () => {
+  expect(["I want to book 8 to 10 January for 2", "5th to 7th February for 6", "for two, please", "book for 3 from 8 to 10 January"].map(readFor)).toEqual([2, 6, 2, 3]);
+  for (const text of ["8 January for 2 nights", "book for 8 to 10 January", "for 8, 9 and 10 January", "for 8 January", "for a week", "for 8-10 January"]) expect(readFor(text), text).toBeNull();
+});
+
+it("how to pay, when the message says nothing else", () => {
+  for (const text of ["card", "Card", "by card please", "I want to pay by card", "can I pay with card instead?", "Other card", "send me the card link", "Visa"]) expect(readMethod(text), text).toBe("card");
+  for (const text of ["momo", "MoMo please", "I'll use mobile money", "Ghana card"]) expect(readMethod(text), text).toBe("momo");
+  for (const text of ["I paid by card", "my card was declined", "card or momo", "I can't pay by card", "no card", "cancel", "send me the link"]) expect(readMethod(text), text).toBeNull();
 });
 
 it("guests, nights, rooms and names", () => {
@@ -68,7 +96,7 @@ it("guests, nights, rooms and names", () => {
 it.each([
   ["I've paid", "paid"], ["payment done", "paid"], ["I have sent the money", "paid"], ["I haven't paid yet", null], ["can I pay when I arrive?", null],
   ["cancel my booking", "cancel"], ["what is your cancellation policy?", null], ["can I cancel later?", null], ["don't cancel", null],
-  ["I want to change my dates", "change"], ["the link doesn't work", "link"], ["mobile money", "momo"], ["visa card", "card"], ["card", null],
+  ["I want to change my dates", "change"], ["the link doesn't work", "link"], ["mobile money", "momo"], ["visa card", "card"], ["I don't have momo", null], ["card", null],
   ["can I talk to someone", "person"], ["how much is it", "price"], ["good morning", "greeting"], ["thanks!", "thanks"], ["yes please", "yes"], ["no", "no"],
   ["I want to book", "book"], ["I want to pay", "link"], ["Hi, how do I pay?", "link"], ["can I pay later?", null], ["can I see photos of the house", "rooms"], ["do you have a pool", null],
 ])("intent of: %s", (text, intent) => expect(readIntent(text)).toBe(intent));
