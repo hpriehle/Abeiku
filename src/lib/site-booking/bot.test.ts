@@ -598,6 +598,54 @@ describe("a question first, then the open question again", { timeout: 20_000 }, 
     await say("8 to 10 January");
     expect(await say("can I stay one more night?")).toBe("How many guests will stay Fri 8 to Mon 11 January?");
   });
+  it.each(steps.slice(3).concat([["held", ["8 to 10 January", "2", "entire house", "Ama Mensah", "yes", "momo"], / is held for you for 30 minutes/]]))("at %s: the price of something else is no price we know", async (step, before, again) => {
+    for (const text of before) await say(text);
+    const known = () => JSON.stringify({ ...draft(), lastId: 0 });
+    const was = known();
+    for (const text of [
+      "how much is it for a week?", "what is the cost for a week", "what does a week cost?", "how much for a month?", "how much is it for christmas?", "how much for a day visit?", "price for a week", "how much per week?", "how much for 2 months?", "how much for 10 days?", "how much for easter?",
+      "how much is another night?", "how much for 4 people?", "what is the price for 5 guests?", "how much per person?", "how much for the holidays?", "what would a weekend in March cost?", "how much is the house for christmas?",
+    ]) {
+      const { out, needs } = await ask(text);
+      expect(out[0], text).toBe(PERSON);
+      expect(out[1], text).toMatch(again);
+      expect(out, text).toHaveLength(2);
+      expect(needs, text).toMatchObject({ kind: "needs_person" });
+      expect(known(), text).toBe(was);
+    }
+    for (const n of [7, 10]) {
+      const { out, needs } = await ask(`how much for ${n} people?`);
+      expect(out[0]).toBe(T.tooMany(n));
+      expect(out[1]).toMatch(again);
+      expect(needs).toMatchObject({ kind: "needs_person" });
+    }
+    for (const text of ["how much is it?", "what is the price?", "how much per night?", "How much is it for 2 people?", "what's the total cost", "how much will it be for the stay?", "price please", "how much for a night?"]) {
+      const { out, needs } = await ask(text);
+      expect(out.join(), text).toContain("GH₵4,000");
+      expect(needs, text).toBeUndefined();
+    }
+    if (step === "held") expect((await ask("how much for one night?")).out[0]).toBe(PERSON);
+    else {
+      await say("how much for one night?");
+      expect(draft()).toMatchObject({ checkIn: "2027-01-08", checkOut: "2027-01-09" });
+    }
+  });
+  it("the price for other nights or dates is shown before the next question", async () => {
+    expect(await say("how much for 8 to 10 January?")).toMatch(/^For Fri 8 to Sun 10 January:\n1 Room: [\s\S]*Entire House: GH₵2,000 a night, GH₵4,000 in total\nHow many guests/);
+    expect(await say("how much for one week?")).toMatch(/^For Fri 8 to Fri 15 January:\n1 Room: [\s\S]*GH₵14,000 in total\nHow many guests/);
+    await say("2");
+    await say("entire house");
+    expect(await say("how much for 3 nights?")).toBe("For Fri 8 to Mon 11 January:\nEntire House: GH₵2,000 a night, GH₵6,000 in total\nWhat name should the booking be under?");
+  });
+  it("the price for a group, before the guests are known", async () => {
+    await say("8 to 10 January");
+    expect(await say("how much for 4 people?")).toMatch(/^For Fri 8 to Sun 10 January:\n2 Rooms: [^\n]*\nEntire House: [^\n]*\nHow many guests/);
+    expect(await say("how much is the entire house?")).toMatch(/^For Fri 8 to Sun 10 January:\nEntire House: [^\n]*\nHow many guests/);
+    expect((await ask("how much for 10 people?")).out).toEqual([T.tooMany(10), "How many guests will stay Fri 8 to Sun 10 January?"]);
+    tables.conversations = [];
+    expect((await ask("how much for 10 people?")).out).toEqual([T.tooMany(10)]);
+    expect(await say("how much is it for a week?")).toMatch(/^What dates would you like to stay\? We'll show you the price/);
+  });
   it("dates next to such a question are kept, after the person", async () => {
     for (const text of ["is there a second room for 8 to 10 January?", "are the rooms next to each other 8 to 10 January?", "can we come 8 to 10 January with a baby?"]) {
       tables.conversations = [];

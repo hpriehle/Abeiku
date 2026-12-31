@@ -44,7 +44,8 @@ guest count; "1 person" and "one person" are.
 **A question is answered first**, by the AI from the facts or by handing it to a person, and then the open question is asked again as a second message.
 The bot answers a question itself only when every word of it is about something it knows (`answersQuestion()`): "can I pay?" gets the link, "can I pay at the hotel?" a person. What the AI
 makes of a question other than an answer from the facts also goes to a person. A word like "second", "next" or "after" is a date only beside a day, month, week or holiday
-(`stayPart()`): "is there a second room?" gets a person, "next Friday" gets "Which exact dates…?". So no question gets only the open question or the pay link back.
+(`stayPart()`): "is there a second room?" gets a person, "next Friday" gets "Which exact dates…?". A price question gets the price only when it is about what is chosen already
+(`readPriceAsk()`): "how much is it?", but "how much for a week?" goes to a person, and a group over 6 gets its own text. So no question gets only the open question or the pay link back.
 A question is never a name or a change of a paid stay, and a day in it counts only when it asks for a stay, a price or free days. Dates about a year away or more show their year. One message with both ("8 to 10 January for 2. Is breakfast included?") does both.
 
 **A guest who filled in the site's form** is known from the `booking_request_received` message. The site holds their dates for up to

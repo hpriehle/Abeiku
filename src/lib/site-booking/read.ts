@@ -483,6 +483,13 @@ const only = (words: string) => {
 };
 const asksCancel = only("cancel booking reservation stay room dates date link");
 const asksLink = only("pay payment link make send resend share get have where open lost again here new another where's one doesn't not work works working expired broken");
+const asksPrice = only("much price prices cost costs rate rates total amount per each night nights for of in all everything together again tell know see get have give show your you are be will what's it's that's was does about if group family party us with room rooms option house place entire whole full property stay booking at there");
+/** What a price question is about. `plain`: nothing but the guests and rooms below and what is chosen already; "for a week", "for Christmas" or "a day visit" is not. */
+export function readPriceAsk(input: string) {
+  const text = input.toLowerCase().replace(/[’`]/g, "'").trim();
+  const rest = text.replace(new RegExp(`\\b${N} ${PEOPLE}|\\bfor ${N}(?=\\W*$)|\\b(?:\\d|one|two|three|single) (?:bed)?rooms?\\b`, "g"), " ");
+  return { guests: readGuests(text) ?? readFor(text) ?? undefined, rooms: readRooms(text) ?? undefined, plain: asksPrice(rest) };
+}
 /** Only words about a booking, and not about its terms or the time after the arrival. */
 const asksBooking = (text: string, more: RegExp) =>
   !/\b(?:free|fees?|charged?|early|late|later)\b|\b(?:on|at|upon) (?:arrival|check-?in|the)\b/.test(text) && !asksOther(text) && readStay(text.replace(more, " "), "2027-01-02").clear;
@@ -506,7 +513,7 @@ function answersQuestion(intent: Intent, text: string): boolean {
       return !/\btake\b/.test(text) && asksBooking(text, /\b(?:see|show|view|photos?|pictures?|suite|more|your|some)\b/g);
     case "price":
       // "Is the price per person?" is not answered by the prices.
-      if (/\bget for\b/.test(text) || asksOther(text)) return false;
+      if (/\bget for\b|\bvisit/.test(text) || asksOther(text)) return false;
       return !/^\W*(?:is|are|does|do|will|would|can|could|may|why)\b/.test(text) || /\b(?:know|get|have|see|send|give|tell)(?: me| us)? (?:the|your) (?:prices?|rates?|cost)\b/.test(text);
     default:
       return false;

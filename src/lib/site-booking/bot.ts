@@ -21,7 +21,7 @@ import {
 } from "@/lib/whatsapp/tracked-client";
 import type { ButtonAction, Conversation, ConversationContext, ConversationStep, WhatsAppMessage } from "@/lib/whatsapp/types";
 import { siteAvailability, siteCancel, siteHold, siteStatus, type HoldReply, type HoldRequest, type PayMethod, type SiteStatus, type Tier } from "./api";
-import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readRooms, readStay, readUntil, stayPart, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
+import { aboutExtras, asksForStay, asksMore, hasClock, isoDate, isQuestion, partsOf, readDates, readFor, readGuests, readIntent, readMethod, readName, readNights, readPriceAsk, readRooms, readStay, readUntil, stayPart, wantsPerson, wantsStay, type Dates, type Intent } from "./read";
 import { B, isDown, money, T } from "./texts";
 
 /** Only a person can take this further. The guest has been told so. */
@@ -83,6 +83,8 @@ interface Turn {
   stay?: GuestStay;
   /** Said once, in front of the next question. */
   lead?: string;
+  /** Asked what it costs, for the dates in the same message. */
+  price?: boolean;
 }
 
 const GUESTS_PER_ROOM = 2; // the contract's limit
@@ -130,6 +132,12 @@ async function person(t: Turn, text: string, reason: string, bookingId?: string)
   // The request must reach a person even when the guest's answer can't be sent.
   await say(t, text).catch((err) => opsAlert("site-booking", `A bot answer for ${t.hotel.name} was not sent`, err));
   return needs;
+}
+/** person(), and then the open question again (`next`). */
+async function handOver(t: Turn, next: () => Promise<Result> = () => again(t), text: string = T.person, reason = asks(t)): Promise<Result> {
+  const needs = await person(t, text, reason, t.d.hold?.bookingId ?? (t.stay && refOf(t.stay)));
+  // The person comes first: a question that can't be sent must not lose them.
+  return (await next().catch((err) => void console.error("[site-booking] asking again:", (err as Error)?.message))) ?? needs;
 }
 const asks = (t: Turn) => `Asks: "${t.text.replace(/\s+/g, " ").slice(0, 300)}"`;
 
@@ -365,7 +373,10 @@ async function onText(t: Turn): Promise<Result> {
   }
 
   const read = readDetails(t, text, intent);
-  if (read.dates) return take(t, read);
+  if (read.dates) {
+    t.price = intent === "price";
+    return take(t, read);
+  }
   // Part of it is a booking, the rest a question: keep the first, answer the second.
   const parts = partsOf(text);
   if (parts.length > 1 && !whole.clear) {
@@ -382,7 +393,8 @@ async function onText(t: Turn): Promise<Result> {
     const { unsure } = read;
     return asksMore(text, today) ? readWithAI(t, text, () => askMeant(t, unsure)) : askMeant(t, unsure);
   }
-  if (read.again) {
+  // "How much is the house for Christmas?" with other dates chosen: a price we don't know, not new dates.
+  if (read.again && !(read.again === T.datesExact && intent === "price" && d.checkOut)) {
     d.ask = "dates";
     d.meant = undefined;
     return askDates(t, read.again);
@@ -409,6 +421,7 @@ async function onTextWhileHeld(t: Turn, intent: Intent | null, change: boolean):
     (wants.dates && (wants.dates.checkIn !== h.checkIn || (wants.dates.checkOut ?? h.checkOut) !== h.checkOut)) || (wants.guests ?? h.guests) !== h.guests || (wants.rooms ?? h.rooms) !== h.rooms;
   // "Is 15 to 17 January free?" asks for no change, and the link is no answer to it.
   const question = isQuestion(text);
+  if (intent === "price" && (!wants.dates || other)) return act(t, intent);
   if (other && question && !change && !((wants.dates || wants.rooms) && /\b(?:(?:can|could|may) (?:i|we)|possible|want|like)\b.*\b(?:come|book|stay|be|take|move|make|get|arrive|reserve|extend|instead)\b/i.test(text))) return readWithAI(t);
   if (other) return askRelease(t, "change", wants);
   if (wants.dates || (!question && (wants.guests || wants.rooms))) return sendLink(t);
@@ -584,6 +597,7 @@ async function advance(t: Turn): Promise<Result> {
 
   if (!d.guests) {
     d.ask = "guests";
+    if (t.price) await say(t, T.prices(dates, d.tiers));
     return say(t, lead + T.guests(dates));
   }
 
@@ -599,6 +613,7 @@ async function advance(t: Turn): Promise<Result> {
 
   if (!d.name) {
     d.ask = "name";
+    if (t.price) await say(t, T.prices(dates, [chosen]));
     return say(t, lead + T.name);
   }
 
@@ -681,7 +696,12 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
       if (isQuestion(t.text)) return d.ask === "ended" ? ended(t) : sayMethods(t);
       return advance(t);
 
-    case "price":
+    case "price": {
+      const about = readPriceAsk(t.text);
+      if (about.guests && about.guests > MAX_GUESTS) return handOver(t, undefined, T.tooMany(about.guests), `The price for a group of ${about.guests}. ${asks(t)}`);
+      // What we know is the price of what is chosen; another length, day, group or room is another question.
+      const chosenStay = d.hold ?? (d.checkIn && d.checkOut ? d : undefined);
+      if (chosenStay && (!about.plain || (about.guests && chosenStay.guests && about.guests !== chosenStay.guests) || (about.rooms && chosenStay.rooms && about.rooms !== chosenStay.rooms))) return handOver(t);
       if (d.hold) {
         // The link has the whole amount, not the price of a night.
         const held = /\bnights?\b/i.test(t.text) && d.tiers?.filter((tier) => tier.rooms === d.hold!.rooms);
@@ -690,14 +710,16 @@ async function act(t: Turn, intent: Intent): Promise<Result> {
       }
       if (d.checkIn && !d.checkOut) t.lead = T.priceNeedsDates;
       if (d.checkIn && d.checkOut && d.tiers && d.ask && !["option", "ended"].includes(d.ask)) {
-        const fitting = d.tiers.filter((tier) => tier.rooms * GUESTS_PER_ROOM >= (d.guests ?? 1));
-        const chosen = fitting.filter((tier) => tier.rooms === d.rooms);
+        const fitting = d.tiers.filter((tier) => tier.rooms * GUESTS_PER_ROOM >= (d.guests ?? about.guests ?? 1));
+        const chosen = fitting.filter((tier) => tier.rooms === (d.rooms ?? about.rooms));
+        if (!fitting.length || (about.rooms && !chosen.length)) return handOver(t);
         await say(t, T.prices(stayDates(d.checkIn, d.checkOut), chosen.length ? chosen : fitting));
         return again(t);
       }
       if (d.checkIn) return advance(t);
       d.ask = "dates";
       return askDates(t, T.datesForPrice);
+    }
 
     case "greeting":
       if (d.ask === "ended") return ended(t);
@@ -813,11 +835,7 @@ export function safeReply(reply: string, facts: string, question = ""): string |
 /** Answers a question, or hands it to a person, and then asks the open question again (`next`). */
 async function readWithAI(t: Turn, question = t.text, next: () => Promise<Result> = () => again(t)): Promise<Result> {
   const { d, stay } = t;
-  const unknown = async (then = next) => {
-    const needs = await person(t, T.person, asks(t), d.hold?.bookingId ?? (stay && refOf(stay)));
-    // The person comes first: a question that can't be sent must not lose them.
-    return (await then().catch((err) => void console.error("[site-booking] asking again:", (err as Error)?.message))) ?? needs;
-  };
+  const unknown = (then = next) => handOver(t, then);
   if (!process.env.ANTHROPIC_API_KEY) return unknown();
 
   const situation = d.hold
@@ -862,7 +880,8 @@ async function readWithAI(t: Turn, question = t.text, next: () => Promise<Result
   if (isQuestion(question)) {
     const { intent } = ai;
     if (found.dates && !d.hold) return unknown(() => askMeant(t, found));
-    return ["price", "rooms", "greeting"].includes(intent) ? unknown(() => act(t, intent as Intent)) : unknown();
+    // With the dates known, the price shown would be of those.
+    return ["rooms", "greeting"].includes(intent) || (intent === "price" && !d.checkIn) ? unknown(() => act(t, intent as Intent)) : unknown();
   }
   if (found.dates) return askMeant(t, found);
   if (Object.keys(found).length) return take(t, found);
