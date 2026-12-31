@@ -5,15 +5,42 @@
 // but only runs for a hotel whose `whatsapp_booking_bot_enabled` is true.
 // Every other hotel (the default) just gets the message stored for the inbox:
 // no automatic reply, no booking, no "Booking Confirmed", no read receipt.
+//
+// With the bot on, every message is stored first. Then: a chat where a person replied less than 12 hours
+// ago stays quiet; a guest with a paid stay gets the stay module (src/lib/guest-requests); the rest, and
+// what that leaves, goes to the booking bot.
 
 import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
+import { opsAlert } from "@/lib/ops/alerts";
+import { answerBooked, asksText, botIsQuiet, markNeedsPerson, needsNoAnswer, paidStay, requestForManager } from "@/lib/guest-requests";
 import { startsNewChat } from "./inbox-alert";
 import { BUSINESS_APP_SENDER } from "./hub-sync";
 
 export function isBookingBotEnabled(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled"> | null | undefined): boolean {
   return hotel?.whatsapp_booking_bot_enabled === true;
+}
+
+/** BOT_TEST_PHONES ("233…,1703…", digits): while set, the bot answers only these phones, whatever the hotel's switch says. */
+export function testPhones(): string[] {
+  return (process.env.BOT_TEST_PHONES ?? "").split(",").map((p) => p.replace(/\D/g, "")).filter(Boolean);
+}
+
+export function botOnForAll(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled">): boolean {
+  return isBookingBotEnabled(hotel) && !testPhones().length;
+}
+
+export function botAnswers(hotel: Pick<Hotel, "whatsapp_booking_bot_enabled">, phone: string): boolean {
+  return botOnForAll(hotel) || testPhones().includes(phone.replace(/\D/g, ""));
+}
+
+/** What the booking bot returns when only a person can take it further. */
+export interface NeedsPerson {
+  kind: "needs_person";
+  /** For staff. */
+  reason: string;
+  bookingId?: string;
 }
 
 /** Text shown in the inbox for any kind of incoming (or echoed) message. */
@@ -48,7 +75,7 @@ export interface InboundDeps {
   /** Is this WhatsApp message id stored already? */
   messageStored?: (hotelId: string, waMessageId: string) => Promise<boolean>;
   /** The booking bot. Only called when the hotel has it switched on. */
-  handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<void>;
+  handleMessage: (message: WhatsAppMessage, phone: string, name?: string) => Promise<NeedsPerson | void>;
   markAsRead: (messageId: string) => Promise<unknown>;
   /** Time of the chat's last message before this one, reactions left out; null = none. */
   lastMessageAt?: (hotelId: string, conversationId: string) => Promise<string | null>;
@@ -111,25 +138,57 @@ export async function storeInboundOnly(
   return stored;
 }
 
-/** Route one incoming message: booking bot if switched on for the hotel, else inbox only. */
+/** Route one incoming message. It is always stored; "bot" = something automatic answered or handed it to a person. */
 export async function processInbound(
   deps: InboundDeps,
-  hotel: Pick<Hotel, "id" | "whatsapp_booking_bot_enabled">,
+  hotel: Hotel,
   message: WhatsAppMessage,
   senderPhone: string,
   senderName?: string
 ): Promise<"bot" | "stored"> {
-  if (isBookingBotEnabled(hotel)) {
-    try {
-      await deps.markAsRead(message.id);
-    } catch {
-      // Non-critical
-    }
-    await deps.handleMessage(message, senderPhone, senderName);
-    return "bot";
-  }
+  const botOn = botAnswers(hotel, senderPhone);
+  // Meta delivers a webhook again when we were slow: never answer or alert twice.
+  if (botOn && (await deps.messageStored?.(hotel.id, message.id))) return "stored";
   await storeInboundOnly(deps, hotel.id, message, senderPhone, senderName);
-  return "stored";
+
+  const chat = botOn ? await deps.getConversation(hotel.id, senderPhone) : null;
+  if (!chat || (message.type as string) === "reaction" || (await quiet(hotel.id, chat.id))) {
+    if (!needsNoAnswer(message)) await markNeedsPerson(hotel.id, senderPhone, null);
+    return "stored";
+  }
+
+  try {
+    await deps.markAsRead(message.id);
+  } catch {
+    // Non-critical
+  }
+  const stay = await paidStay(hotel.id, senderPhone).catch(async (err) => {
+    await opsAlert("guest-request", `The stays of ${hotel.name} could not be read for a WhatsApp message`, err);
+    return null;
+  });
+  if (stay && (await answerBooked(hotel, chat, stay, message))) return "bot";
+
+  // Only a booked guest's request goes to the manager's WhatsApp; anyone else is marked in the inbox.
+  const handOver = (reason: string) =>
+    stay ? requestForManager(hotel, chat, stay, reason, true) : markNeedsPerson(hotel.id, senderPhone, reason);
+  try {
+    const result = await deps.handleMessage(message, senderPhone, senderName);
+    if (result?.kind === "needs_person") await handOver(result.reason);
+  } catch (err) {
+    await handOver(asksText(message));
+    throw err;
+  }
+  return "bot";
+}
+
+/** Unknown counts as quiet: better no automatic answer than one over a person's. */
+async function quiet(hotelId: string, conversationId: string): Promise<boolean> {
+  try {
+    return await botIsQuiet(hotelId, conversationId);
+  } catch (err) {
+    await opsAlert("bot-quiet", "The WhatsApp bot stayed quiet: it could not see if a person replied (docs/go-live-bot-people.sql?)", err);
+    return true;
+  }
 }
 
 /**

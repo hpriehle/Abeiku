@@ -16,6 +16,8 @@ import {
   clearTrackingContext,
 } from "@/lib/whatsapp/tracked-client";
 import { simulatorStorage, type SimulatorContext } from "@/lib/whatsapp/simulator-context";
+import { siteBookingOn } from "@/lib/site-booking/api";
+import { siteDatesPicked } from "@/lib/site-booking/bot";
 import type { ConversationContext } from "@/lib/whatsapp/types";
 
 const fmtDate = (d: string) => {
@@ -96,6 +98,7 @@ export async function POST(req: NextRequest) {
       });
 
       try {
+        if (siteBookingOn(hotel)) return await siteDatesPicked(hotel, phone, { checkIn, checkOut });
         if (roomSlug) {
           return await handlePathB(hotel, phone, roomSlug, count || context.rooms_count || 1, checkIn, checkOut, nights, context);
         } else {
@@ -116,7 +119,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
 
-    return NextResponse.json({ success: true, whatsapp_number: hotel.whatsapp_display_phone ?? hotel.contact_phone ?? null });
+    // The site's bot never says "confirmed" before the money is there, and neither does the page.
+    return NextResponse.json({ success: true, ...(siteBookingOn(hotel) ? { title: "Dates received" } : {}), whatsapp_number: hotel.whatsapp_display_phone ?? hotel.contact_phone ?? null });
   } catch (err) {
     console.error("Date submission error:", err);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });

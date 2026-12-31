@@ -36,6 +36,8 @@ export interface BookingReport {
   rooms_count: number | null;
   room_name: string | null;
   guests: number | null;
+  /** "whatsapp_bot" when the WhatsApp bot made the booking, null for the site. Stored with the event's payload. */
+  source: string | null;
 }
 
 export interface PartnerRule {
@@ -179,6 +181,7 @@ export function parseBookingReport(body: unknown): Parsed {
   const roomObj =
     b.room && typeof b.room === "object" && !Array.isArray(b.room) ? (b.room as Record<string, unknown>) : null;
   const room_name = lenientString(roomObj?.name, 100);
+  const source = lenientString(b.source, 50);
   const rooms_count = lenientCount(b.rooms_count, 1) ?? lenientCount(roomObj?.id, 1);
 
   if (event === "paid") {
@@ -214,6 +217,7 @@ export function parseBookingReport(body: unknown): Parsed {
       rooms_count,
       room_name,
       guests,
+      source,
     },
   };
 }
@@ -236,9 +240,7 @@ function reportFields(r: BookingReport): BookingPatch {
   return p;
 }
 
-export async function handleBookingReport(input: {
-  authHeader: string | null;
-  secret: string | undefined;
+export interface RecordReportInput {
   hotelSlug: string;
   body: unknown;
   store: BookingReportStore;
@@ -246,11 +248,19 @@ export async function handleBookingReport(input: {
   hotelBookings?: HotelBookingsStore;
   /** Called with the hotel bookings row the report wrote (booking alerts). Errors are logged, never returned. */
   onHotelBooking?: (hotelId: string, rowId: string) => Promise<unknown>;
-}): Promise<HandlerResult> {
+}
+
+export async function handleBookingReport(
+  input: RecordReportInput & { authHeader: string | null; secret: string | undefined }
+): Promise<HandlerResult> {
   if (!isAuthorized(input.authHeader, input.secret)) {
     return { status: 401, body: { error: "Unauthorized" } };
   }
+  return recordBookingReport(input);
+}
 
+/** The report itself, once the caller is trusted: the route above, or the bot after the site said "confirmed". */
+export async function recordBookingReport(input: RecordReportInput): Promise<HandlerResult> {
   const parsed = parseBookingReport(input.body);
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
   const r = parsed.report;

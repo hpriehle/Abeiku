@@ -26,8 +26,9 @@ describe("manager allow-list", () => {
 
   it("of all admin API routes, a manager reaches only chats, bookings, calendar and sign-in", () => {
     const open = urlsUnder("api/admin", "route.ts").filter(managerAllowed);
-    for (const p of open) expect(p).toMatch(/^\/api\/admin\/(chats|whatsapp-booked|bookings|calendar|auth)(\/|$)/);
+    for (const p of open) expect(p).toMatch(/^\/api\/admin\/(chats|chat-bot|whatsapp-booked|bookings|calendar|auth)(\/|$)/);
     expect(open).toContain("/api/admin/chats/reply");
+    expect(open).toContain("/api/admin/chat-bot");
     expect(open).toContain("/api/admin/bookings/x1");
   });
 

@@ -37,6 +37,9 @@ function DatePickerInner() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [title, setTitle] = useState("Dates Confirmed!");
+  // The site's bot asks for the guests next, not for a room.
+  const roomNext = isPathA && title === "Dates Confirmed!";
   const [whatsappNumber, setWhatsappNumber] = useState<string | null>(null);
 
   const nights =
@@ -122,6 +125,7 @@ function DatePickerInner() {
         return;
       }
 
+      if (data.title) setTitle(data.title);
       setWhatsappNumber(data.whatsapp_number || null);
       setSuccess(true);
 
@@ -159,13 +163,13 @@ function DatePickerInner() {
             />
           </svg>
         </div>
-        <h1 className="text-2xl font-bold mb-2">Dates Confirmed!</h1>
+        <h1 className="text-2xl font-bold mb-2">{title}</h1>
         <p className="text-white/80 text-sm">
           {whatsappNumber
-            ? isPathA
+            ? roomNext
               ? "Sending you back to WhatsApp to choose your room..."
               : "Sending you back to WhatsApp to continue..."
-            : isPathA
+            : roomNext
               ? "Head back to WhatsApp to choose your room."
               : "Head back to WhatsApp to continue your booking."}
         </p>

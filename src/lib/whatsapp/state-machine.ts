@@ -35,8 +35,10 @@ import {
   setTrackingContext,
   clearTrackingContext,
 } from "./tracked-client";
+import { siteBookingOn } from "@/lib/site-booking/api";
+import { handleSiteBooking, type NeedsPerson } from "@/lib/site-booking/bot";
 import { isSimulatorMode } from "./simulator-context";
-import { logMessage, logEvent } from "./chat-logger";
+import { logMessage, logEvent, messageStored } from "./chat-logger";
 import {
   Conversation,
   ConversationContext,
@@ -93,7 +95,15 @@ function getGreetingText(state: GuestState, guestName?: string | null): string {
 
 // --- Main message handler ---
 
-export async function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string) {
+export type { NeedsPerson } from "@/lib/site-booking/bot";
+
+/**
+ * Answers one guest message. A hotel on its own site's booking calls (src/lib/site-booking) gets NeedsPerson
+ * back when only a person can take it further. The second signature is for callers that ignore that.
+ */
+export function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<NeedsPerson | void>;
+export function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<void>;
+export async function handleMessage(message: WhatsAppMessage, senderPhone: string, senderName?: string): Promise<NeedsPerson | void> {
   const hotelId = getHotelId();
 
   // Determine guest state from bookings
@@ -118,8 +128,8 @@ export async function handleMessage(message: WhatsAppMessage, senderPhone: strin
     }
   }
 
-  // Log inbound message
-  await logMessage({
+  // Log inbound message, unless the webhook stored it before calling us
+  if (!(await messageStored(hotelId, message.id))) await logMessage({
     hotelId,
     conversationId: conversation.id,
     phone: senderPhone,
@@ -147,6 +157,8 @@ export async function handleMessage(message: WhatsAppMessage, senderPhone: strin
   });
 
   try {
+    if (siteBookingOn(getHotel())) return await handleSiteBooking(getHotel(), senderPhone, message, conversation);
+
     // Extract the action (button reply ID or text)
     const action = getAction(message);
 
