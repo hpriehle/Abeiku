@@ -155,7 +155,9 @@ describe("arrival time", () => {
     expect(await say("around 5pm")).toMatchObject({ request: { text: "Arrives around 5 PM" } });
     await say("11am");
     expect(row().arrival_time).toBe("11 AM");
-    expect(answers()).toEqual(["See you around 5 PM.", "Noted, you arrive around 11 AM, and check-in is from 3 PM."]);
+    await say("5pm thank you so much");
+    expect(row().arrival_time).toBe("5 PM");
+    expect(answers()).toEqual(["See you around 5 PM.", "Noted, you arrive around 11 AM, and check-in is from 3 PM.", "See you around 5 PM."]);
   });
 
   it("anything else goes to a person and is answered; only a diet is kept with the stay", async () => {
