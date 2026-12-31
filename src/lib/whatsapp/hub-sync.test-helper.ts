@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 type Row = Record<string, unknown>;
 type Answer = { status: number; body: unknown };
 
-const UNIQUE: Record<string, string> = { whatsapp_siteboard_sends: "client_id" };
+const UNIQUE: Record<string, string> = { whatsapp_siteboard_sends: "client_id", conversations: "phone" };
 
 export async function startFakes() {
   const state = {
@@ -18,6 +18,8 @@ export async function startFakes() {
     meta: [] as Row[],
     hubStatus: 200,
     metaAnswer: null as Answer | null,
+    /** Database functions by name; any other rpc answers 204. */
+    rpc: {} as Record<string, (args: Row) => unknown>,
     /** Runs while Meta "handles" a send, before its answer. */
     onMeta: null as ((id: string) => Promise<void>) | null,
     close: () => new Promise((r) => server.close(r)),
@@ -25,7 +27,10 @@ export async function startFakes() {
   let seq = 0;
 
   function rest(table: string, method: string, q: URLSearchParams, req: IncomingMessage, body: unknown): Answer {
-    if (table.startsWith("rpc")) return { status: 204, body: null };
+    if (table.startsWith("rpc")) {
+      const fn = state.rpc[table.slice(4)];
+      return fn ? { status: 200, body: fn(body as Row) } : { status: 204, body: null };
+    }
     const rows = (state.tables[table] ??= []);
     const tests = [...q].filter(([k]) => !["select", "order", "limit", "offset", "columns"].includes(k));
     const match = (r: Row) =>

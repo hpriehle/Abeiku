@@ -20,7 +20,7 @@ function getConfig() {
   return { token: hotel.whatsapp_access_token, phoneNumberId: hotel.whatsapp_phone_number_id };
 }
 
-async function sendRequest(phoneNumberId: string, token: string, body: object) {
+async function sendRequest(phoneNumberId: string, token: string, body: object, signal?: AbortSignal) {
   // Simulator mode: capture outbound message instead of calling Meta API
   const simCtx = getSimulatorContext();
   if (simCtx) {
@@ -38,6 +38,7 @@ async function sendRequest(phoneNumberId: string, token: string, body: object) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!response.ok) {
@@ -239,7 +240,7 @@ export function buildTemplateComponents(p: TemplateSendParams) {
  * someone who hasn't written to the hotel in the last 24 hours.
  * Returns the WhatsApp message ID.
  */
-export async function sendTemplate(to: string, params: TemplateSendParams): Promise<string | undefined> {
+export async function sendTemplate(to: string, params: TemplateSendParams, signal?: AbortSignal): Promise<string | undefined> {
   const { token, phoneNumberId } = getConfig();
   const components = buildTemplateComponents(params);
 
@@ -252,7 +253,7 @@ export async function sendTemplate(to: string, params: TemplateSendParams): Prom
       language: { code: params.language },
       ...(components.length ? { components } : {}),
     },
-  });
+  }, signal);
   return res?.messages?.[0]?.id;
 }
 
