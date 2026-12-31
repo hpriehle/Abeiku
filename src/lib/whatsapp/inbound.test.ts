@@ -9,6 +9,7 @@ vi.mock("@/lib/guest-requests", () => ({
   asksText: () => "",
   botIsQuiet: async () => false,
   markNeedsPerson: async () => {},
+  needsNoAnswer: () => false,
   paidStay: async () => null,
   requestForManager: async () => {},
 }));

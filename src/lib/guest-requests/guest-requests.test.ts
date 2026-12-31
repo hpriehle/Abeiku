@@ -125,6 +125,7 @@ describe("the bot is quiet when a person replies", () => {
   it("a staying guest in a quiet chat: no stay answer and no alert, only the mark; a thanks is no question", async () => {
     start({});
     await send("8 AM, no nuts");
+    later(1);
     await person("Siteboard");
     later(5);
     meta.sent = [];
@@ -154,15 +155,47 @@ describe("order for a message with the bot on", () => {
     expect(chat().needs_person_at).toBeNull();
   });
 
-  it("booked: the stay module first, the bot only for the rest; the bot's needs_person alerts", async () => {
+  it("booked: the stay module first; what nobody understood goes to a person, without the bot", async () => {
     start({});
     await send("breakfast at 8 AM tomorrow please");
+    later(3);
+    await sendDueAlerts();
+    meta.sent = [];
+    const lost = ["2 jollof rice no pepper please", "I'd like the tilapia and a coke", "Can we get more towels?", "Is there parking at the hotel?", "Can you help us arrange a taxi from the airport?"];
+    for (const text of lost) {
+      await send(text);
+      expect(await people()).toMatchObject({ needsPerson: true });
+    }
     expect(bot).not.toHaveBeenCalled();
-    bot.mockResolvedValue({ kind: "needs_person", reason: 'Asks: "Is there a gym?"' });
-    await send("Is there a gym?");
-    expect(bot).toHaveBeenCalledTimes(1);
-    expect(db.tables.guest_requests.map((r) => r.request)).toEqual(["Breakfast at 8 AM on Sat 9 January", 'Asks: "Is there a gym?"']);
-    expect(db.tables.chat_messages.filter((m) => m.direction === "inbound")).toHaveLength(2);
+    expect(texts()).toEqual(lost.map(() => "A person from our team will answer you here."));
+    expect(db.tables.guest_requests.slice(1).map((r) => r.request)).toEqual(lost.map((t) => `Asks: "${t}"`));
+    later(3);
+    await sendDueAlerts();
+    expect(alerts()).toHaveLength(2); // one alert, two numbers
+  });
+
+  it("booked: a hello, a tap and an answer to the booking bot's question stay with the booking bot", async () => {
+    start({});
+    bot.mockResolvedValue({ kind: "needs_person", reason: "Asks for a group price" });
+    await send("Hello!");
+    await send({ type: "interactive", text: undefined, interactive: { type: "button_reply", button_reply: { id: "book_now", title: "Book Now" } } });
+    expect(bot).toHaveBeenCalledTimes(2);
+    expect(db.tables.guest_requests.map((r) => r.request)).toEqual(["Asks for a group price", "Asks for a group price"]);
+
+    chat().step = "date_selection";
+    const asks = () => recordMessage({ hotelId: "h1", conversationId: chat().id as string, phone: GUEST, direction: "outbound", messageType: "text", body: "Which dates?", senderType: "bot", step: "idle" });
+    await asks();
+    await send("from 3 to 5 February 2027");
+    expect(bot).toHaveBeenCalledTimes(3);
+    later(1);
+    await send("Can we get 2 more towels?");
+    later(1);
+    await send("more towels"); // the last answer was ours, not the bot's question
+    expect(bot).toHaveBeenCalledTimes(3);
+    await asks();
+    later(31);
+    await send("more towels"); // an old question
+    expect(bot).toHaveBeenCalledTimes(3);
   });
 
   it("a webhook delivered twice is answered once", async () => {
@@ -177,7 +210,7 @@ describe("order for a message with the bot on", () => {
   it("the bot fails: the guest is not lost", async () => {
     start({});
     bot.mockRejectedValue(new Error("AI down"));
-    await expect(send("Is there a gym?")).rejects.toThrow("AI down");
+    await expect(send("Hello")).rejects.toThrow("AI down");
     expect(await people()).toMatchObject({ needsPerson: true });
     expect(db.tables.guest_requests).toHaveLength(1);
   });

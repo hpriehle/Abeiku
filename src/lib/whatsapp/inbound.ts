@@ -14,7 +14,7 @@ import type { Hotel } from "@/lib/db";
 import type { Conversation, WhatsAppMessage } from "./types";
 import type { LogMessageParams } from "./chat-logger";
 import { opsAlert } from "@/lib/ops/alerts";
-import { answerBooked, asksText, botIsQuiet, markNeedsPerson, paidStay, requestForManager } from "@/lib/guest-requests";
+import { answerBooked, asksText, botIsQuiet, markNeedsPerson, needsNoAnswer, paidStay, requestForManager } from "@/lib/guest-requests";
 import { startsNewChat } from "./inbox-alert";
 import { BUSINESS_APP_SENDER } from "./hub-sync";
 
@@ -41,14 +41,6 @@ export interface NeedsPerson {
   /** For staff. */
   reason: string;
   bookingId?: string;
-}
-
-/** A thanks, an ok or a reaction: nobody is waiting for an answer. */
-function needsNoAnswer(message: WhatsAppMessage): boolean {
-  if ((message.type as string) === "reaction") return true;
-  const text = message.text?.body;
-  if (text === undefined) return false;
-  return !text.toLowerCase().replace(/\b(ok|okay|thanks?|thank you|thx|you|so|very|much|great|perfect|noted|alright|cool|nice|bye|good ?night|will do|got it|no problem)\b/g, "").match(/[\p{L}\p{N}?]/u);
 }
 
 /** Text shown in the inbox for any kind of incoming (or echoed) message. */

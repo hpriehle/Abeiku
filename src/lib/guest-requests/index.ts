@@ -7,6 +7,7 @@ import { hotelStorage } from "@/lib/hotel-context";
 import { loadStays, guestPhone, type GuestStay } from "@/lib/lifecycle/stays";
 import { opsAlert } from "@/lib/ops/alerts";
 import { handleStayMessage } from "@/lib/stay";
+import { supabase } from "@/lib/supabase/client";
 import { recordMessage } from "@/lib/whatsapp/chat-logger";
 import { sendText } from "@/lib/whatsapp/client";
 import { KIND_WORDS } from "@/lib/whatsapp/inbox-alert";
@@ -26,6 +27,10 @@ const PROBLEM =
 const BREAKFAST_HOURS = /^(what time|when|what hours|until when|till when|from when|how late)\b[^?.!]*\bbreakfast\b[^?.!\d]*[?.!]*$/;
 const HOUSE_NOTES = /\b(house|hotel|villa) (rules|notes|info|information)\b|\bwhat are the rules\b/;
 
+const HELLO = /^(hi+|hello|hey|good (morning|afternoon|evening)|menu|start)( there| again| all)?[\s!.,]*$/;
+/** Steps in which the booking bot waits for typed text. Not room_service_order: an order goes to a person. */
+const TYPED_STEPS = new Set<Conversation["step"]>(["guest_count", "date_selection", "modify_dates", "guest_info", "momo_number_input", "momo_otp_input"]);
+
 /** The guest's paid stay that is not over; null = still asking. Throws on a database error. */
 export async function paidStay(hotelId: string, phone: string): Promise<GuestStay | null> {
   const mine = guestPhone(phone);
@@ -34,6 +39,14 @@ export async function paidStay(hotelId: string, phone: string): Promise<GuestSta
 
 export function textOf(message: WhatsAppMessage): string {
   return (message.text?.body ?? message.button?.text ?? message.interactive?.button_reply?.title ?? message.interactive?.list_reply?.title ?? "").trim();
+}
+
+/** A thanks, an ok or a reaction: nobody is waiting for an answer. */
+export function needsNoAnswer(message: WhatsAppMessage): boolean {
+  if ((message.type as string) === "reaction") return true;
+  const text = message.text?.body;
+  if (text === undefined) return false;
+  return !text.toLowerCase().replace(/\b(ok|okay|thanks?|thank you|thx|you|so|very|much|great|perfect|noted|alright|cool|nice|bye|good ?night|will do|got it|no problem)\b/g, "").match(/[\p{L}\p{N}?]/u);
 }
 
 /** `Asks: "..."`, or `Sent: Photo` for a message without text. */
@@ -98,12 +111,26 @@ export async function answerBooked(hotel: GuestInfoHotel, chat: Conversation, st
     await requestForManager(hotel, chat, stay, result.request.text, true);
     return true;
   }
-  if (!text || PROBLEM.test(lower)) {
-    await say(PERSON);
-    await requestForManager(hotel, chat, stay, asksText(message), true);
-    return true;
-  }
-  return false;
+  // The booking bot answers what it does not understand with its menu, so only a hello, a thanks and an
+  // answer to its own question go there. Anything else is for a person.
+  if (text && !PROBLEM.test(lower) && (HELLO.test(lower) || needsNoAnswer(message) || (await answersBookingBot(chat, text)))) return false;
+  await say(PERSON);
+  await requestForManager(hotel, chat, stay, asksText(message), true);
+  return true;
+}
+
+/** The booking bot asked for something to type less than 30 minutes ago, and this looks like it: short or with a number, no question. */
+async function answersBookingBot(chat: Conversation, text: string): Promise<boolean> {
+  if (!TYPED_STEPS.has(chat.step) || /\?|\bplease\b/i.test(text) || (!/\d/.test(text) && text.split(/\s+/).length > 4)) return false;
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("step")
+    .eq("conversation_id", chat.id)
+    .eq("sender_type", "bot")
+    .gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1);
+  return !error && !!data?.[0]?.step; // our own answers have no step; unknown: a person
 }
 
 /** The guest wrote seconds ago, so free text is fine. An answer that fails never stops the request. */
@@ -119,8 +146,7 @@ async function sendBotText(hotel: Hotel, chat: Conversation, body: string): Prom
       body,
       waMessageId: sent?.messages?.[0]?.id,
       senderType: "bot",
-      guestState: chat.guest_state,
-      step: chat.step,
+      guestState: chat.guest_state, // no step: it is not the booking bot asking (answersBookingBot)
     });
   } catch (err) {
     await opsAlert("guest-request-answer", `An answer to a booked guest of ${hotel.name} was not sent`, err);
